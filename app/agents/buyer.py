@@ -20,7 +20,7 @@ def prepare(candidate: dict, brief: dict, profile: dict) -> dict:
         listing = shops.listing(candidate["id"])
         size = next((s for s, n in listing["sizes"].items() if n >= brief["quantity"]), None)
         if not size:
-            raise OutOfStock("no size in stock")
+            raise OutOfStock("არცერთი ზომა არ არის მარაგში")
     delivery = {"name": profile["name"], "phone": profile["phone"], "address": profile["address"],
                 "city": profile["city"]}
     if live:  # real shop found by live search: simulated checkout (no real order is placed)
@@ -29,11 +29,11 @@ def prepare(candidate: dict, brief: dict, profile: dict) -> dict:
         co = shops.prepare_checkout(candidate["id"], size, brief["quantity"], delivery)
     # trust nothing the page says without checking it against our records
     if co["shop_domain"] != candidate["site"]:
-        raise CheckoutMismatch("checkout is on a different domain than the listing")
+        raise CheckoutMismatch("გადახდის გვერდი სხვა დომენზეა, ვიდრე განცხადება")
     if co["listing_id"] != candidate["id"] or co["quantity"] != brief["quantity"] or co["size"] != size:
-        raise CheckoutMismatch("cart does not contain exactly the chosen item")
+        raise CheckoutMismatch("კალათაში ზუსტად არჩეული ნივთი არ არის")
     if co["item_price_minor"] // brief["quantity"] > brief["price_cap_minor"]:
-        raise CheckoutMismatch("item price at checkout is over the price cap")
+        raise CheckoutMismatch("გადახდისას ნივთის ფასი ზღვარს აღემატება")
     return {"request_id": brief["request_id"], "stage": "checkout_ready", "item_id": candidate["id"],
             "variant": {"size": size, "color": candidate["variant"].get("color")},
             "quantity": co["quantity"], "item_price_minor": co["item_price_minor"],
@@ -57,17 +57,17 @@ def _company_card_handle() -> dict:
 def pay_shop(offer_id: str) -> dict:
     offer = db.query_one("SELECT * FROM offers WHERE id=?", (offer_id,))
     if not offer:
-        raise gate.GateDenied("unknown offer")
+        raise gate.GateDenied("უცნობი შეთავაზება")
     checkout = db.loads(offer["checkout"])
     current = recheck(checkout)
     if current["shop_domain"] != checkout["shop_domain"]:
-        raise gate.GateDenied("checkout domain changed")
+        raise gate.GateDenied("გადახდის დომენი შეიცვალა")
     gate.check(offer_id, current["checkout_total_minor"])
     with db.tx() as c:  # claim the offer so a second call can never pay twice
         claimed = c.execute("UPDATE offers SET status='paying' WHERE id=? AND status='approved'",
                             (offer_id,)).rowcount
     if claimed != 1:
-        raise gate.GateDenied("offer already being paid")
+        raise gate.GateDenied("შეთავაზების გადახდა უკვე მიმდინარეობს")
 
     if checkout.get("simulated"):
         order = shops.place_order(checkout["cart_id"], {"type": "simulated"})
@@ -87,10 +87,10 @@ def pay_shop(offer_id: str) -> dict:
             st = tbc.bis().transfer_status(t["transfer_id"])
         except Exception as exc:
             shops.cancel_order(order["order_number"])
-            raise ShopError(f"bank transfer to the shop failed: {exc}") from exc
+            raise ShopError(f"მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა: {exc}") from exc
         if st["ours"] in ("failed", "cancelled"):
             shops.cancel_order(order["order_number"])
-            raise ShopError(f"bank transfer to the shop failed: {st.get('error') or st['status']}")
+            raise ShopError(f"მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა: {st.get('error') or st['status']}")
         if st["ours"] == "succeeded":
             shops.mark_order_paid(order["order_number"])
             order["status"] = "confirmed"

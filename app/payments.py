@@ -61,9 +61,9 @@ class WalletPayments:
 
     def label(self, user_id, amount_minor=None):
         avail = available_minor(user_id)
-        text = f"Wallet (balance {fmt(avail)})"
+        text = f"საფულე (ბალანსი {fmt(avail)})"
         if amount_minor is not None and avail >= amount_minor:
-            text += f" → {fmt(avail - amount_minor)} after"
+            text += f" → შემდეგ {fmt(avail - amount_minor)}"
         return text
 
     def hold_in_tx(self, c, offer: dict):
@@ -73,7 +73,7 @@ class WalletPayments:
         amount = offer["amount_minor"]  # always from the offer row, never from the client
         avail = available_minor(offer["user_id"], c)
         if avail < amount:
-            raise HoldFailed(f"Insufficient funds: your wallet has {fmt(avail)}, this needs {fmt(amount)}.",
+            raise HoldFailed(f"არასაკმარისი თანხა: საფულეში გაქვთ {fmt(avail)}, საჭიროა {fmt(amount)}.",
                              "insufficient_funds")
         _ledger(c, offer["user_id"], -amount, "hold", ext, offer["id"])
         _payment(c, offer["user_id"], "hold", "wallet", amount, "held", ext, offer["id"], f"ledger:{ext}")
@@ -112,11 +112,11 @@ class WalletPayments:
 
 
 DECLINE_TEXT = {
-    "decline_not_sufficient_funds": "the card has insufficient funds",
-    "decline_expired_card": "the card has expired",
-    "decline_card_not_effective": "the card is not active",
-    "decline_restricted_card": "the card is restricted",
-    "decline_suspected_fraud": "the bank flagged the payment",
+    "decline_not_sufficient_funds": "ბარათზე არასაკმარისი თანხაა",
+    "decline_expired_card": "ბარათს ვადა გაუვიდა",
+    "decline_card_not_effective": "ბარათი აქტიური არ არის",
+    "decline_restricted_card": "ბარათი შეზღუდულია",
+    "decline_suspected_fraud": "ბანკმა გადახდა საეჭვოდ მიიჩნია",
 }
 
 
@@ -134,7 +134,7 @@ class CardPayments:
 
     def label(self, user_id, amount_minor=None):
         pm = self.card(user_id)
-        return f"Card {pm['card_mask'][-8:]}" if pm else "No card saved yet"
+        return f"ბარათი {pm['card_mask'][-8:]}" if pm else "ბარათი ჯერ არ არის შენახული"
 
     def hold(self, offer: dict):
         ext = f"{offer['id']}:hold"
@@ -143,7 +143,7 @@ class CardPayments:
             return
         pm = self.card(offer["user_id"])
         if not pm:
-            raise HoldFailed("No saved card yet. Save a card first.", "no_card")
+            raise HoldFailed("შენახული ბარათი არ არის. ჯერ შეინახეთ ბარათი.", "no_card")
         client = tbc.tpay()
         res = client.execute_saved_card(rec_id=pm["rec_id"], amount_minor=offer["amount_minor"],
                                         currency=offer["currency"], merchant_payment_id=offer["id"])
@@ -155,8 +155,8 @@ class CardPayments:
             _payment(c, offer["user_id"], "hold", "tpay", offer["amount_minor"], "held" if ok else "failed",
                      ext, offer["id"], res["pay_id"])
         if not ok:
-            reason = DECLINE_TEXT.get(st.get("result_code"), "the card was declined")
-            raise HoldFailed(f"Payment declined: {reason}.", "card_declined")
+            reason = DECLINE_TEXT.get(st.get("result_code"), "ბარათი უარყოფილია")
+            raise HoldFailed(f"გადახდა უარყოფილია: {reason}.", "card_declined")
 
     def _update(self, offer_id, new_status):
         with db.tx() as c:
@@ -205,7 +205,7 @@ def start_topup(user_id: str, amount_minor: int) -> dict:
     with db.tx() as c:
         _payment(c, user_id, "topup", "tpay", amount_minor, "pending", pid)
     res = tbc.tpay().create_payment(
-        amount_minor=amount_minor, currency="GEL", merchant_payment_id=pid, description="Wallet top-up",
+        amount_minor=amount_minor, currency="GEL", merchant_payment_id=pid, description="საფულის შევსება",
         returnurl=f"{config.PUBLIC_BASE_URL}/payments/return?ref={pid}",
         callback_url=f"{config.PUBLIC_BASE_URL}/tpay/callback")
     with db.tx() as c:

@@ -1,42 +1,80 @@
 <!doctype html>
-<html lang="en">
+<html lang="ka">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>One-Tap Shopping · Demo</title>
+  <meta name="color-scheme" content="dark">
+  <title>ერთი შეხებით</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@300;400;500;600;700;800&family=Noto+Sans+Mtavruli&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div class="stage">
-  <!-- the phone -->
-  <div class="phone" id="phone">
-    <div class="statusbar"><span id="clock">9:41</span><span class="sb-right">5G ▮▮▮ 🔋</span></div>
 
+<!-- icon set -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5.6 8h12.8l1.1 11.4a1.6 1.6 0 0 1-1.6 1.8H6.1a1.6 1.6 0 0 1-1.6-1.8L5.6 8Z"/><path d="M9 9.5V6.2a3 3 0 0 1 6 0v3.3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 12.2a7.7 7.7 0 0 1-7.7 7.7H8.4L4 22.3v-4.6a7.7 7.7 0 0 1 4.4-13.9h4.4a7.7 7.7 0 0 1 7.7 7.7Z"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 9.4a6 6 0 1 0-12 0c0 5.6-2.3 6.3-2.3 7.9h16.6c0-1.6-2.3-2.3-2.3-7.9Z"/><path d="M13.9 20.4a2.2 2.2 0 0 1-3.8 0"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h11A2.5 2.5 0 0 1 19 7.5V9"/><rect x="3" y="7.5" width="18" height="12" rx="3"/><path d="M21 12.3h-3.4a1.9 1.9 0 0 0 0 3.8H21"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 2.9 20.5 7v10L12 21.1 3.5 17V7L12 2.9Z"/><path d="M3.5 7 12 11.4 20.5 7M12 11.4v9.7"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M3.6 11.6 20 4l-7.6 16.4-2.2-6.6-6.6-2.2Z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.8 20 6v6c0 4.6-3.3 8.1-8 9.3C7.3 20.1 4 16.6 4 12V6l8-3.2Z"/><path d="m9 12 2.2 2.2L15.4 10"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5 21 20H3l9-15.5Z"/><path d="M12 10v4M12 17.2v.1"/></symbol>
+  <symbol id="i-truck" viewBox="0 0 24 24"><path d="M2.8 6.5h11v10h-11z"/><path d="M13.8 10h3.6l2.8 3.2v3.3h-6.4"/><circle cx="7" cy="18" r="1.9"/><circle cx="17" cy="18" r="1.9"/></symbol>
+  <symbol id="i-store" viewBox="0 0 24 24"><path d="M4 9.5h16V20H4V9.5Z"/><path d="M3.2 9.5 5 4h14l1.8 5.5a3 3 0 0 1-5.6 1 3 3 0 0 1-5.6 0 3 3 0 0 1-5.6-1Z"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3.5 11.4V4.2h7.2l9.3 9.3-7.2 7.2-9.3-9.3Z"/><path d="M7.6 7.7v.1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.6"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 10h9.5a5.5 5.5 0 1 1 0 11H8"/><path d="m8 5.5-4 4.5 4 4.5"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2 13.9 9l5.8 1.9-5.8 1.9L12 18.6 10.1 12.8 4.3 10.9 10.1 9 12 3.2Z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.3V12l3.2 2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.6"/><path d="m16 16 4.2 4.2"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8M12 3.6c4.4 4.6 4.4 11.8 0 16.8-4.4-5-4.4-12.2 0-16.8Z"/></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.6"/><path d="M3 10h18M6.5 14.5h3"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s6.5-6.1 6.5-10.5a6.5 6.5 0 1 0-13 0C5.5 14.9 12 21 12 21Z"/><circle cx="12" cy="10.4" r="2.4"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14.5 7V5.5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h6.5a2 2 0 0 0 2-2V17"/><path d="M10 12h10m-3.2-3.4L20.2 12l-3.4 3.4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+</defs></svg>
+
+<div class="stage">
+  <div class="phone" id="phone">
+    <div class="glow g1"></div><div class="glow g2"></div>
+
+    <div class="statusbar"><span id="clock">9:41</span><span class="sb-right">5G <b></b><b></b><b></b></span></div>
     <div id="banner" class="banner hidden" role="alert"></div>
 
     <!-- sign in -->
     <section id="login" class="screen login">
-      <div class="logo">🛍️</div>
-      <h1>One-Tap Shopping</h1>
-      <p class="muted">Tell the AI what you want. Tap Buy when it finds it.</p>
-      <input id="login-name" placeholder="Your name" maxlength="40" autocomplete="off">
-      <button id="login-btn" class="primary big">Start demo</button>
-      <p class="tiny muted">Demo account: 200₾ wallet, delivery to Tbilisi, fake shops, mock payments.</p>
+      <div class="logo"><svg class="ic"><use href="#i-bag"/></svg></div>
+      <h1 class="mt">ერთი შეხებით</h1>
+      <p class="muted sub">თქვენ ირჩევთ — დანარჩენს აგენტი აკეთებს.</p>
+      <input id="login-name" placeholder="სახელი" maxlength="40" autocomplete="off">
+      <button id="login-btn" class="primary big">დაწყება</button>
+      <div class="login-facts">
+        <span><svg class="ic sm"><use href="#i-wallet"/></svg>200₾</span>
+        <span><svg class="ic sm"><use href="#i-pin"/></svg>თბილისი</span>
+        <span><svg class="ic sm"><use href="#i-shield"/></svg>უსაფრთხო</span>
+      </div>
     </section>
 
     <!-- app -->
     <section id="app" class="hidden">
       <header class="topbar">
-        <div><div class="title" id="tab-title">Assistant</div><div class="tiny muted" id="mode-line"></div></div>
-        <button class="pill" id="wallet-pill" data-tab="wallet">—</button>
+        <div class="tb-left"><div class="title mt" id="tab-title">ასისტენტი</div>
+          <div class="tiny muted" id="mode-line"></div></div>
+        <button class="pill" id="wallet-pill" data-tab="wallet" aria-label="საფულე">—</button>
       </header>
 
       <main>
         <div class="tab" id="tab-chat">
           <div id="chat" class="chat"></div>
           <form id="chat-form" class="composer">
-            <input id="chat-input" placeholder="e.g. black shirt, size L, up to 50₾" autocomplete="off" maxlength="500">
-            <button class="send" aria-label="Send">➤</button>
+            <input id="chat-input" placeholder="რას ეძებთ?" autocomplete="off" maxlength="500">
+            <button class="send" aria-label="გაგზავნა"><svg class="ic"><use href="#i-send"/></svg></button>
           </form>
         </div>
         <div class="tab hidden" id="tab-offers"><div id="offers"></div></div>
@@ -45,58 +83,57 @@
       </main>
 
       <nav class="tabbar">
-        <button data-tab="chat" class="active"><span>💬</span>Chat</button>
-        <button data-tab="offers"><span>🔔</span>Offers<b id="offer-badge" class="badge hidden"></b></button>
-        <button data-tab="wallet"><span>👛</span>Wallet</button>
-        <button data-tab="orders"><span>📦</span>Orders</button>
+        <button data-tab="chat" class="active" aria-label="ჩატი"><svg class="ic"><use href="#i-chat"/></svg><i>ჩატი</i></button>
+        <button data-tab="offers" aria-label="შეთავაზებები"><svg class="ic"><use href="#i-bell"/></svg><i>ნახვა</i><b id="offer-badge" class="badge hidden"></b></button>
+        <button data-tab="wallet" aria-label="საფულე"><svg class="ic"><use href="#i-wallet"/></svg><i>საფულე</i></button>
+        <button data-tab="orders" aria-label="შეკვეთები"><svg class="ic"><use href="#i-box"/></svg><i>შეკვეთა</i></button>
       </nav>
     </section>
 
-    <!-- offer sheet -->
     <div id="sheet" class="sheet hidden"><div class="sheet-body" id="sheet-body"></div></div>
     <div id="toast" class="toast hidden"></div>
   </div>
 
   <!-- demo controls, outside the phone -->
   <aside class="demo" id="demo">
-    <h2>Demo controls</h2>
-    <p class="muted tiny">Stand-ins for things that happen in the real world. Not part of the user's app.</p>
+    <h2 class="mt"><svg class="ic"><use href="#i-sliders"/></svg>დემო პანელი</h2>
+    <p class="muted tiny">აქედან ვმართავთ იმას, რაც რეალურ ცხოვრებაში თავისით ხდება.</p>
 
-    <h3>Try saying</h3>
+    <h3><svg class="ic sm"><use href="#i-chat"/></svg>სცადეთ</h3>
     <div class="chips">
-      <button class="chip" data-say="black shirt, size L, max 50₾">black shirt, size L, max 50₾</button>
-      <button class="chip" data-say="red shirt size L up to 55₾">red shirt size L up to 55₾ <em>(sold out → watch)</em></button>
-      <button class="chip" data-say="I want a hoodie">I want a hoodie <em>(asks questions)</em></button>
-      <button class="chip" data-say="black shirt size L for $20">black shirt size L for $20</button>
-      <button class="chip" data-say="show my whitelist">show my whitelist</button>
+      <button class="chip" data-say="შავი პერანგი, ზომა L, მაქსიმუმ 50₾">შავი პერანგი · L · 50₾</button>
+      <button class="chip" data-say="წითელი პერანგი ზომა L 55₾-მდე">წითელი პერანგი · L · 55₾ <em>არ არის მარაგში</em></button>
+      <button class="chip" data-say="მინდა ჰუდი">მინდა ჰუდი <em>დასვამს კითხვებს</em></button>
+      <button class="chip" data-say="შავი პერანგი ზომა L $20-მდე">შავი პერანგი · L · $20</button>
+      <button class="chip" data-say="ჩემი სანდო მაღაზიები">ჩემი სანდო მაღაზიები</button>
     </div>
 
-    <h3>Search source</h3>
+    <h3><svg class="ic sm"><use href="#i-search"/></svg>ძიების წყარო</h3>
     <div class="seg" id="search-mode">
-      <button data-mode="demo">Demo shops <em>(free)</em></button>
-      <button data-mode="live">Real web 🌐 <em>(Claude credit)</em></button>
+      <button data-mode="demo"><svg class="ic sm"><use href="#i-store"/></svg>დემო</button>
+      <button data-mode="live"><svg class="ic sm"><use href="#i-globe"/></svg>ვები</button>
     </div>
     <div id="ai-meter" class="tiny muted"></div>
 
-    <h3>TBC BIS sandbox</h3>
-    <div class="ctl"><button data-demo="bis-check">Run BIS sandbox check</button></div>
-    <div id="bis-result" class="tiny muted">Sends TBC's documented test requests to the sandbox (no real money).</div>
+    <h3><svg class="ic sm"><use href="#i-card"/></svg>TBC BIS</h3>
+    <div class="ctl"><button data-demo="bis-check">სატესტო შემოწმება</button></div>
+    <div id="bis-result" class="tiny muted">აგზავნის TBC-ის დოკუმენტირებულ სატესტო მოთხოვნებს.</div>
 
-    <h3>Shops</h3>
-    <div class="ctl"><button data-demo="restock">Restock red flannel shirt (L)</button></div>
+    <h3><svg class="ic sm"><use href="#i-store"/></svg>მაღაზიები</h3>
+    <div class="ctl"><button data-demo="restock">წითელი პერანგის შევსება</button></div>
     <div class="ctl">
-      <button data-demo="price">Change price of</button>
+      <button data-demo="price">ფასი</button>
       <select id="price-listing"></select>
       <input id="price-value" type="number" min="1" step="1" value="49"> ₾
     </div>
-    <div class="ctl"><button data-demo="fail">Make the next shop order fail</button></div>
-    <div class="ctl"><button data-demo="expire">Expire open offers</button></div>
+    <div class="ctl"><button data-demo="fail">შეკვეთა ჩაიშალოს</button></div>
+    <div class="ctl"><button data-demo="expire">ვადის გასვლა</button></div>
 
-    <h3>Security log</h3>
-    <div id="security" class="tiny muted">No prompt-injection attempts seen yet.</div>
+    <h3><svg class="ic sm"><use href="#i-shield"/></svg>უსაფრთხოება</h3>
+    <div id="security" class="tiny muted">ჯერ მავნე ტექსტი არ შეგვხვედრია.</div>
 
-    <h3>Session</h3>
-    <div class="ctl"><button data-demo="reset" class="danger">Reset demo</button></div>
+    <h3><svg class="ic sm"><use href="#i-undo"/></svg>სესია</h3>
+    <div class="ctl"><button data-demo="reset" class="danger">განულება</button></div>
     <div id="mode-info" class="tiny muted"></div>
   </aside>
 </div>

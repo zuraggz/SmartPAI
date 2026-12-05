@@ -154,7 +154,7 @@ class Rules(Base):
         offer = self.open_offer()
         res = offers.tap_buy(self.uid, offer["id"])
         self.assertEqual(res["status"], "insufficient_funds")
-        self.assertIn("Insufficient funds", res["message"])
+        self.assertIn("არასაკმარისი თანხა", res["message"])
         self.assertEqual(self.wallet()["available_minor"], 3000)
         self.assertEqual(db.query_one("SELECT status FROM offers WHERE id=?", (offer["id"],))["status"], "open")
         self.assertEqual(db.query("SELECT * FROM approvals"), [])
@@ -285,7 +285,7 @@ class AgentsAndSecurity(Base):
         self.assertEqual(len(ev), 1)
         self.assertEqual(ev[0]["site"], "mega-outlet.demo")
         chat = " ".join(m["text"] for m in db.query("SELECT text FROM chat"))
-        self.assertIn("hidden text aimed at AI agents", chat)
+        self.assertIn("AI-აგენტისთვის დამალული ტექსტი", chat)
 
     def test_whitelist_first_and_cap(self):
         b = brief.build_brief({"product_type": "shirt", "color": "black", "size": "L", "budget": "50"},
@@ -307,10 +307,10 @@ class AgentsAndSecurity(Base):
     def test_clarifying_questions(self):
         self.ask("I want a shirt")
         reply = db.query_one("SELECT * FROM chat WHERE role='assistant' ORDER BY id DESC")
-        self.assertIn("Which size?", reply["text"])
+        self.assertIn("რომელი ზომა?", reply["text"])
         self.assertEqual(db.query("SELECT * FROM requests"), [])
-        self.ask("Size L")
-        self.ask("Up to 50₾")
+        self.ask("ზომა L")
+        self.ask("50₾-მდე")
         self.assertEqual(len(db.query("SELECT * FROM requests")), 1)
         self.assertIsNotNone(self.open_offer())
 
@@ -319,7 +319,7 @@ class AgentsAndSecurity(Base):
         req = db.query_one("SELECT * FROM requests")
         self.assertEqual(req["status"], "watching")
         self.assertIsNone(self.open_offer())
-        self.assertIn("No exact match yet", " ".join(m["text"] for m in db.query("SELECT text FROM chat")))
+        self.assertIn("ზუსტი დამთხვევა ჯერ არ არის", " ".join(m["text"] for m in db.query("SELECT text FROM chat")))
         shops.demo_restock("k3", "L", 2)
         with db.tx() as c:
             c.execute("UPDATE requests SET last_search_at=0")

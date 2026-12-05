@@ -66,8 +66,8 @@ class LiveSearchChecks(unittest.TestCase):
         graded = comparer.run(BRIEF, cl)
         comparer.validate(graded)
         self.assertEqual([r["id"] for r in graded["ranking"]], [cl["candidates"][0]["id"]])
-        self.assertIn("Size l: not confirmed on the listing", graded["ranking"][0]["cons"])
-        self.assertIn("suspicious", graded["rejected"][0]["reason"])
+        self.assertIn("ზომა L: განცხადებაზე არ დასტურდება", graded["ranking"][0]["cons"])
+        self.assertIn("საეჭვო", graded["rejected"][0]["reason"])
 
     def test_seen_urls_from_tool_result_blocks(self):
         blocks = [NS(type="web_search_tool_result",
@@ -148,7 +148,7 @@ class LiveFlow(unittest.TestCase):
         ai.available = lambda: False
         supervisor.handle_message(self.uid, "black shirt size L up to 50₾")
         chat = " ".join(m["text"] for m in db.query("SELECT text FROM chat"))
-        self.assertIn("searched the demo shops instead", chat)
+        self.assertIn("დემო მაღაზიებში მოვძებნე", chat)
         offer = db.query_one("SELECT * FROM offers WHERE status='open'")
         self.assertEqual(db.loads(offer["candidate"])["id"], "m1")
 

@@ -43,15 +43,15 @@ def create_offer(request_id: str, user_id: str, entry: dict, graded: dict, check
     """Make a Buy Offer from a checked Checkout Report. amount_minor comes from the report only."""
     brief = brief_for(request_id)
     if checkout["item_id"] != entry["id"] or checkout["shop_domain"] != entry["site"]:
-        raise OfferError("checkout report does not match the chosen item")
+        raise OfferError("გადახდის ანგარიში არჩეულ ნივთს არ ემთხვევა")
     if checkout["item_price_minor"] // checkout["quantity"] > brief["price_cap_minor"]:
-        raise OfferError("item price over the price cap")
+        raise OfferError("ნივთის ფასი ზღვარს აღემატება")
     if checkout["item_price_minor"] + checkout["delivery_fee_minor"] != checkout["checkout_total_minor"]:
-        raise OfferError("checkout total does not add up")
+        raise OfferError("გადასახდელი ჯამი არ ჯდება")
     oid = db.new_id("off")
     now = db.now()
     with db.tx() as c:
-        c.execute("UPDATE offers SET status='cancelled', reason='replaced by a newer offer' "
+        c.execute("UPDATE offers SET status='cancelled', reason='ჩანაცვლდა ახალი შეთავაზებით' "
                   "WHERE request_id=? AND status='open'", (request_id,))
         c.execute("INSERT INTO offers (id, request_id, user_id, rank, candidate, ranking, checkout, amount_minor, "
                   "currency, status, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -73,7 +73,8 @@ def view(offer: dict) -> dict:
         "offer_id": offer["id"], "request_id": offer["request_id"], "status": offer["status"],
         "reason": offer["reason"], "expired": offer["status"] == OPEN and db.now() > offer["expires_at"],
         "item": {"id": cand["id"], "title": cand["title"], "url": cand["url"], "site": cand["site"],
-                 "whitelisted": cand["whitelisted"], "variant": co["variant"]},
+                 "whitelisted": cand["whitelisted"], "variant": co["variant"],
+                 "product_type": cand.get("product_type"), "image_url": cand.get("image_url")},
         "source": cand.get("source", "demo"), "simulated": bool(co.get("simulated")),
         "delivery_fee_known": co.get("delivery_fee_known", True),
         "rank": cand.get("rank"), "score": cand["score"], "grade": cand["grade"],
@@ -86,6 +87,8 @@ def view(offer: dict) -> dict:
         "created_at": offer["created_at"], "expires_at": offer["expires_at"],
         "biometric_required": offer["amount_minor"] > config.BIOMETRIC_CONFIRM_ABOVE_MINOR,
         "alternatives": [{"id": r["id"], "rank": r["rank"], "title": r["title"], "site": r["site"],
+                          "product_type": r.get("product_type"), "color": r.get("variant", {}).get("color"),
+                          "image_url": r.get("image_url"),
                           "price_minor": r["price_minor"], "score": r["score"], "grade": r["grade"],
                           "whitelisted": r["whitelisted"], "pros": r["pros"], "cons": r["cons"],
                           "margin_note": r.get("margin_note"), "within_budget": r["within_budget"]}
@@ -111,9 +114,9 @@ def reoffer(offer: dict, reason: str, entry: dict | None = None) -> dict | None:
         co = buyer.prepare(entry, brief, profile(offer["user_id"]))
         return create_offer(offer["request_id"], offer["user_id"], entry, graded, co)
     except buyer.OutOfStock:
-        return next_ranked(offer, f"{reason}; {entry['title']} is out of stock")
+        return next_ranked(offer, f"{reason}; {entry['title']} აღარ არის მარაგში")
     except (buyer.CheckoutMismatch, OfferError) as exc:
-        say(offer["user_id"], f"I couldn't prepare a new offer for {entry['title']}: {exc}.")
+        say(offer["user_id"], f"{entry['title']}-ზე ახალი შეთავაზების მომზადება ვერ მოხერხდა: {exc}.")
         return None
 
 
@@ -133,7 +136,7 @@ def next_ranked(offer: dict, reason: str) -> dict | None:
         return create_offer(offer["request_id"], offer["user_id"], entry, graded, co)
     with db.tx() as c:
         c.execute("UPDATE requests SET status='watching', last_search_at=NULL WHERE id=?", (offer["request_id"],))
-    say(offer["user_id"], f"{reason}. None of the other picks are available right now, so I'll keep watching.")
+    say(offer["user_id"], f"{reason}. სხვა ვარიანტებიც ამჟამად მიუწვდომელია, ამიტომ დაკვირვებას ვაგრძელებ.")
     return None
 
 
@@ -142,34 +145,34 @@ def tap_buy(user_id: str, offer_id: str, client_amount_minor=None, device_id: st
     """POST /offers/{id}/buy: the user's one tap. The only place an Approval is created."""
     offer = db.query_one("SELECT * FROM offers WHERE id=?", (offer_id,))
     if not offer or offer["user_id"] != user_id:
-        raise OfferError("offer not found", 404)
+        raise OfferError("შეთავაზება ვერ მოიძებნა", 404)
     # The client's number never sets the charge. If it differs from what the offer says,
     # the user saw something else, so this tap is not an approval of this offer.
     if client_amount_minor is not None and int(client_amount_minor) != offer["amount_minor"]:
-        raise OfferError("The amount on your screen is out of date. Refresh and check the offer.", 409)
+        raise OfferError("ეკრანზე ნაჩვენები თანხა მოძველებულია. განაახლეთ და გადაამოწმეთ შეთავაზება.", 409)
 
     if offer["status"] in (APPROVED, PAYING, PAID, ORDERED):  # double tap: nothing new happens
         return {"status": "already_processing" if offer["status"] != ORDERED else "ordered",
-                "message": "Already on it." if offer["status"] != ORDERED else "Already ordered.",
+                "message": "უკვე მიმდინარეობს." if offer["status"] != ORDERED else "უკვე შეკვეთილია.",
                 "offer": view(offer)}
     if offer["status"] != OPEN:
-        raise OfferError(f"This offer is {offer['status']}.", 409)
+        raise OfferError(f"ეს შეთავაზება ვეღარ გამოიყენება (სტატუსი: {offer['status']}).", 409)
     if db.now() > offer["expires_at"]:
-        _set_status(offer_id, EXPIRED, "expired before the tap")
-        new = reoffer(offer, "The offer had expired")
-        msg = "That offer expired, so nothing was charged. I re-checked the shop"
-        msg += f" and sent a new offer at {fmt(new['amount_minor'])}." if new else "."
+        _set_status(offer_id, EXPIRED, "ვადა გავიდა შეხებამდე")
+        new = reoffer(offer, "შეთავაზებას ვადა გაუვიდა")
+        msg = "შეთავაზებას ვადა გაუვიდა, ამიტომ თანხა არ ჩამოგეჭრათ. მაღაზია ხელახლა შევამოწმე"
+        msg += f" და ახალი შეთავაზება გამოგიგზავნეთ {fmt(new['amount_minor'])}-ად." if new else "."
         say(user_id, msg)
         return {"status": "expired", "message": msg, "new_offer_id": new["id"] if new else None}
     if offer["amount_minor"] > config.BIOMETRIC_CONFIRM_ABOVE_MINOR and not confirmed:
-        return {"status": "confirm_required", "message": "Confirm with Face ID / PIN for amounts this large."}
+        return {"status": "confirm_required", "message": "ასეთი თანხა Face ID-ით ან PIN-ით უნდა დაადასტუროთ."}
 
     pay = user_payments()
     try:
         with db.tx() as c:
             row = c.execute("SELECT status, expires_at FROM offers WHERE id=?", (offer_id,)).fetchone()
             if row["status"] != OPEN:  # lost a race with another tap
-                return {"status": "already_processing", "message": "Already on it."}
+                return {"status": "already_processing", "message": "უკვე მიმდინარეობს."}
             c.execute("INSERT INTO approvals (id, offer_id, user_id, amount_minor, currency, approved_at, "
                       "device_id, biometric) VALUES (?,?,?,?,?,?,?,?)",
                       (db.new_id("apr"), offer_id, user_id, offer["amount_minor"], offer["currency"], db.now(),
@@ -186,9 +189,9 @@ def tap_buy(user_id: str, offer_id: str, client_amount_minor=None, device_id: st
                     c.execute("UPDATE offers SET status='open' WHERE id=?", (offer_id,))
                 raise
     except HoldFailed as exc:
-        say(user_id, f"⚠️ {exc} The offer is still open.",
-            {"buttons": [{"label": "Top up", "action": "open_wallet"}] if exc.code == "insufficient_funds"
-             else [{"label": "Card settings", "action": "open_wallet"}]})
+        say(user_id, f"⚠️ {exc} შეთავაზება კვლავ ღიაა.",
+            {"buttons": [{"label": "საფულის შევსება", "action": "open_wallet"}] if exc.code == "insufficient_funds"
+             else [{"label": "ბარათის პარამეტრები", "action": "open_wallet"}]})
         return {"status": exc.code, "message": str(exc)}
 
     return _complete_purchase(offer_id)
@@ -206,31 +209,31 @@ def _complete_purchase(offer_id: str) -> dict:
         current = buyer.recheck(checkout)
     except buyer.OutOfStock:
         pay.release(offer_id)
-        _set_status(offer_id, FAILED, "out of stock at checkout")
-        new = next_ranked(offer, f"{cand['title']} went out of stock")
-        msg = f"{cand['title']} sold out just now. Your {fmt(offer['amount_minor'])} hold was released."
+        _set_status(offer_id, FAILED, "გადახდისას მარაგში აღარ იყო")
+        new = next_ranked(offer, f"{cand['title']} მარაგში აღარ არის")
+        msg = f"{cand['title']} ახლახან გაიყიდა. თქვენი {fmt(offer['amount_minor'])} ჯავშანი მოიხსნა."
         if new:
-            msg += f" Next best pick: {db.loads(new['candidate'])['title']} for {fmt(new['amount_minor'])}."
+            msg += f" შემდეგი საუკეთესო ვარიანტი: {db.loads(new['candidate'])['title']} — {fmt(new['amount_minor'])}."
         say(user_id, msg)
         return {"status": "out_of_stock", "message": msg, "new_offer_id": new["id"] if new else None}
     except buyer.ShopError as exc:
         pay.release(offer_id)
         _set_status(offer_id, FAILED, str(exc))
-        new = reoffer(offer, "The shop cart expired")
-        msg = f"The shop's cart expired, so nothing was charged and the hold was released."
+        new = reoffer(offer, "მაღაზიის კალათას ვადა გაუვიდა")
+        msg = "მაღაზიის კალათას ვადა გაუვიდა: თანხა არ ჩამოგეჭრათ და ჯავშანი მოიხსნა."
         say(user_id, msg)
         return {"status": "failed", "message": msg, "new_offer_id": new["id"] if new else None}
 
     # 2. Total changed after the tap -> stop, release, new offer (Rule 1).
     if current["checkout_total_minor"] != offer["amount_minor"]:
         pay.release(offer_id)
-        _set_status(offer_id, CANCELLED, "total changed after approval")
-        new = reoffer(offer, "The price changed")
+        _set_status(offer_id, CANCELLED, "დადასტურების შემდეგ ჯამი შეიცვალა")
+        new = reoffer(offer, "ფასი შეიცვალა")
         if new:
-            msg = (f"⚠️ The price changed to {fmt(new['amount_minor'])}. Nothing was charged. "
-                   f"Tap Buy again to approve {fmt(new['amount_minor'])}, or ignore it.")
+            msg = (f"⚠️ ფასი შეიცვალა და ახლა {fmt(new['amount_minor'])}-ია. თანხა არ ჩამოგეჭრათ. "
+                   f"თუ ეთანხმებით, ხელახლა შეეხეთ „ყიდვას“ {fmt(new['amount_minor'])}-ის დასადასტურებლად.")
         else:
-            msg = "⚠️ The price changed and is now over your limit. Nothing was charged."
+            msg = "⚠️ ფასი შეიცვალა და თქვენს ზღვარს აღემატება. თანხა არ ჩამოგეჭრათ."
         say(user_id, msg)
         return {"status": "price_changed", "message": msg, "new_offer_id": new["id"] if new else None}
 
@@ -240,10 +243,10 @@ def _complete_purchase(offer_id: str) -> dict:
     except (buyer.ShopError, GateDenied) as exc:
         pay.release(offer_id)
         _set_status(offer_id, FAILED, str(exc))
-        msg = (f"❌ The shop couldn't take the order. Your {fmt(offer['amount_minor'])} "
-               f"{'hold was released' if pay.name == 'card' else 'was returned to your wallet'}.")
+        msg = (f"❌ მაღაზიამ შეკვეთა ვერ მიიღო. თქვენი {fmt(offer['amount_minor'])} "
+               f"{'ჯავშანი მოიხსნა' if pay.name == 'card' else 'საფულეში დაგიბრუნდათ'}.")
         say(user_id, msg)
-        notify.notify(user_id, "failed", "Order failed, money returned", msg, offer_id)
+        notify.notify(user_id, "failed", "შეკვეთა ჩაიშალა, თანხა დაბრუნდა", msg, offer_id)
         return {"status": "failed", "message": msg}
 
     # 4. Settle: the hold becomes a charge only after the shop confirmed the order.
@@ -263,14 +266,14 @@ def _complete_purchase(offer_id: str) -> dict:
                    hold["provider_ref"] if hold else None, result["shop_payment_ref"], db.now()))
         c.execute("UPDATE requests SET status='done' WHERE id=?", (offer["request_id"],))
     if confirmed:
-        msg = (f"✅ Ordered! #{result['order_number']} · {fmt(result['total_paid_minor'])} · "
-               f"arrives in {result['delivery_estimate']}")
-        notify.notify(user_id, "ordered", f"Ordered! #{result['order_number']}",
-                      f"{fmt(result['total_paid_minor'])} · arrives in {result['delivery_estimate']}", offer_id)
+        msg = (f"✅ შეკვეთა გაფორმდა! #{result['order_number']} · {fmt(result['total_paid_minor'])} · "
+               f"ჩამოვა {result['delivery_estimate']}")
+        notify.notify(user_id, "ordered", f"შეკვეთა გაფორმდა! #{result['order_number']}",
+                      f"{fmt(result['total_paid_minor'])} · ჩამოვა {result['delivery_estimate']}", offer_id)
     else:
-        msg = (f"Order #{result['order_number']} placed; the bank transfer to the shop is waiting for "
-               f"approval. Your {fmt(result['total_paid_minor'])} stays on hold until it goes through.")
-    say(user_id, msg, {"buttons": [{"label": "Track", "action": "open_orders"}]})
+        msg = (f"შეკვეთა #{result['order_number']} გაფორმდა; მაღაზიისთვის საბანკო გადარიცხვა "
+               f"დადასტურებას ელოდება. თქვენი {fmt(result['total_paid_minor'])} დაჯავშნილი რჩება, სანამ გავა.")
+    say(user_id, msg, {"buttons": [{"label": "თვალის მიდევნება", "action": "open_orders"}]})
     return {"status": "ordered" if confirmed else "awaiting_transfer", "message": msg, "order_id": order_id,
             "order_number": result["order_number"]}
 
@@ -280,7 +283,7 @@ def cancel_order_and_refund(user_id: str, order_id: str) -> dict:
     """The shop cancelled after the order (section 11): refund the user."""
     order = db.query_one("SELECT * FROM orders WHERE id=? AND user_id=?", (order_id, user_id))
     if not order:
-        raise OfferError("order not found", 404)
+        raise OfferError("შეკვეთა ვერ მოიძებნა", 404)
     if order["status"] == "cancelled":
         return {"status": "cancelled"}
     from . import shops
@@ -288,9 +291,9 @@ def cancel_order_and_refund(user_id: str, order_id: str) -> dict:
     user_payments().refund(order["offer_id"])
     with db.tx() as c:
         c.execute("UPDATE orders SET status='cancelled' WHERE id=?", (order_id,))
-    msg = f"The shop cancelled order #{order['shop_order_number']}. {fmt(order['total_minor'])} was refunded."
+    msg = f"მაღაზიამ გააუქმა შეკვეთა #{order['shop_order_number']}. {fmt(order['total_minor'])} დაგიბრუნდათ."
     say(user_id, msg)
-    notify.notify(user_id, "refund", "Order cancelled, refunded", msg, order["offer_id"])
+    notify.notify(user_id, "refund", "შეკვეთა გაუქმდა, თანხა დაბრუნდა", msg, order["offer_id"])
     return {"status": "cancelled", "message": msg}
 
 
@@ -303,8 +306,8 @@ def release_stale_holds() -> int:
     pay = user_payments()
     for s in stale:
         pay.release(s["offer_id"])
-        _set_status(s["offer_id"], FAILED, "hold timed out")
-        say(s["user_id"], "A purchase got stuck, so I released the hold on your money.")
+        _set_status(s["offer_id"], FAILED, "ჯავშანს ვადა გაუვიდა")
+        say(s["user_id"], "შენაძენი გაიჭედა, ამიტომ თქვენს თანხაზე ჯავშანი მოვხსენი.")
     return len(stale)
 
 
@@ -332,18 +335,18 @@ def poll_transfers() -> int:
             with db.tx() as c:
                 c.execute("UPDATE orders SET status='confirmed' WHERE id=?", (o["id"],))
                 c.execute("UPDATE offers SET status='ordered' WHERE id=?", (o["offer_id"],))
-            msg = f"✅ The bank transfer to the shop went through. Order #{o['shop_order_number']} is confirmed."
+            msg = f"✅ მაღაზიისთვის საბანკო გადარიცხვა შესრულდა. შეკვეთა #{o['shop_order_number']} დადასტურებულია."
             say(o["user_id"], msg)
-            notify.notify(o["user_id"], "ordered", f"Ordered! #{o['shop_order_number']}", msg, o["offer_id"])
+            notify.notify(o["user_id"], "ordered", f"შეკვეთა გაფორმდა! #{o['shop_order_number']}", msg, o["offer_id"])
             done += 1
         elif st["ours"] in ("failed", "cancelled"):
             shops.cancel_order(o["shop_order_number"])
             pay.release(o["offer_id"])
             with db.tx() as c:
                 c.execute("UPDATE orders SET status='failed' WHERE id=?", (o["id"],))
-                c.execute("UPDATE offers SET status='failed', reason='bank transfer failed' WHERE id=?",
+                c.execute("UPDATE offers SET status='failed', reason='საბანკო გადარიცხვა ჩაიშალა' WHERE id=?",
                           (o["offer_id"],))
-            say(o["user_id"], f"❌ The bank transfer to the shop failed ({st.get('error') or st['status']}). "
-                              f"Order #{o['shop_order_number']} was cancelled and your money was released.")
+            say(o["user_id"], f"❌ მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა ({st.get('error') or st['status']}). "
+                              f"შეკვეთა #{o['shop_order_number']} გაუქმდა და თქვენი თანხა გათავისუფლდა.")
             done += 1
     return done

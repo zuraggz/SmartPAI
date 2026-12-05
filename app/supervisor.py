@@ -23,9 +23,10 @@ _jobs: queue.Queue = queue.Queue()
 _pending: dict = {}     # user_id -> partly filled request fields (waiting for answers)
 _run_lock = threading.Lock()
 
-HELP = ("Tell me what you'd like to buy, for example: **black shirt, size L, up to 50₾**. "
-        "I'll search the shops, compare the options and notify you when I find a match; you just tap Buy. "
-        "You can also say **show my whitelist**, **add shop.ge**, **remove shop.ge** or **cancel**.")
+HELP = ("მითხარით, რისი ყიდვა გსურთ, მაგალითად: **შავი პერანგი, ზომა L, 50₾-მდე**. "
+        "მოვძებნი მაღაზიებში, შევადარებ ვარიანტებს და როგორც კი დამთხვევას ვიპოვი, შეგატყობინებთ — "
+        "თქვენ მხოლოდ „ყიდვას“ შეეხებით. ასევე შეგიძლიათ მითხრათ: **ჩემი სანდო მაღაზიები**, "
+        "**დაამატე shop.ge**, **წაშალე shop.ge** ან **გააუქმე**.")
 
 
 def enqueue(fn, *args):
@@ -67,34 +68,45 @@ def normalize_domain(text: str) -> str | None:
     return d if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", d) else None
 
 
+SHOW_WL_RE = re.compile(r"^((show|list|what'?s)( me)?( is)?( my)? (shop )?whitelist"
+                        r"|(ჩემი )?(სანდო )?(მაღაზიებ|სია)\w*( მაჩვენე| სია)?)", re.I)
+ADD_WL_RE = re.compile(r"^(add|whitelist|დაამატ\w*|დამატ\w*)\s+(\S+)", re.I)
+DEL_WL_RE = re.compile(r"^(remove|delete|წაშალ\w*|ამოშალ\w*)\s+(\S+)", re.I)
+FIRST_WL_RE = re.compile(r"^(put|move)\s+(\S+)\s+(first|to the top)|^(\S+)\s+პირველ", re.I)
+CANCEL_RE = re.compile(r"^(cancel|stop|გააუქმ\w*|გაუქმ\w*|შეაჩერ\w*|შეჩერ\w*|გაჩერ\w*)", re.I)
+GREETING_RE = re.compile(r"^(hi|hello|hey|help|what can you do"
+                         r"|გამარჯობ\w*|სალამ\w*|დახმარებ\w*|რა შეგიძლია)", re.I)
+
+
 def _whitelist_command(user_id: str, text: str) -> str | None:
     t = text.strip()
-    if re.match(r"^(show|list|what'?s)( me)?( is)?( my)? (shop )?whitelist", t, re.I):
+    if SHOW_WL_RE.match(t):
         wl = whitelist(user_id)
-        return ("Your whitelist, in search order: " + ", ".join(f"{i}. {d}" for i, d in enumerate(wl, 1))
-                if wl else "Your whitelist is empty. Say **add shop.ge** to add one.")
-    m = re.match(r"^(add|whitelist)\s+(\S+)", t, re.I)
+        return ("თქვენი სანდო მაღაზიები, ძიების რიგით: " + ", ".join(f"{i}. {d}" for i, d in enumerate(wl, 1))
+                if wl else "სანდო მაღაზიების სია ცარიელია. დასამატებლად მითხარით **დაამატე shop.ge**.")
+    m = ADD_WL_RE.match(t)
     if m and normalize_domain(m.group(2)):
         d = normalize_domain(m.group(2))
         wl = whitelist(user_id)
         if d in wl:
-            return f"{d} is already on your whitelist (position {wl.index(d) + 1})."
+            return f"{d} უკვე სიაშია ({wl.index(d) + 1}-ე ადგილზე)."
         _save_whitelist(user_id, wl + [d])
-        return f"Added {d} to the end of your whitelist."
-    m = re.match(r"^(remove|delete)\s+(\S+)", t, re.I)
+        return f"{d} დავამატე სიის ბოლოში."
+    m = DEL_WL_RE.match(t)
     if m and normalize_domain(m.group(2)):
         d = normalize_domain(m.group(2))
         wl = whitelist(user_id)
         if d not in wl:
-            return f"{d} isn't on your whitelist."
+            return f"{d} თქვენს სიაში არ არის."
         _save_whitelist(user_id, [x for x in wl if x != d])
-        return f"Removed {d} from your whitelist."
-    m = re.match(r"^(put|move)\s+(\S+)\s+(first|to the top)", t, re.I)
-    if m and normalize_domain(m.group(2)):
-        d = normalize_domain(m.group(2))
-        wl = whitelist(user_id)
-        _save_whitelist(user_id, [d] + [x for x in wl if x != d])
-        return f"{d} is now first on your whitelist."
+        return f"{d} წავშალე სანდო მაღაზიების სიიდან."
+    m = FIRST_WL_RE.match(t)
+    if m:
+        d = normalize_domain(m.group(2) or m.group(4) or "")
+        if d:
+            wl = whitelist(user_id)
+            _save_whitelist(user_id, [d] + [x for x in wl if x != d])
+            return f"{d} ახლა სიაში პირველია."
     return None
 
 
@@ -117,13 +129,13 @@ def handle_message(user_id: str, text: str) -> None:
     if reply:
         say(user_id, reply)
         return
-    if re.match(r"^(cancel|stop)\b", text, re.I):
+    if CANCEL_RE.match(text):
         _pending.pop(user_id, None)
         n = cancel_requests(user_id)
-        say(user_id, f"Stopped {n} search{'es' if n != 1 else ''}. Open offers were cancelled." if n
-            else "Nothing to cancel.")
+        say(user_id, f"შევაჩერე {n} ძიება. ღია შეთავაზებები გაუქმდა." if n
+            else "გასაუქმებელი არაფერია.")
         return
-    if re.match(r"^(hi|hello|hey|help|what can you do)\b", text, re.I) and len(text) < 30:
+    if GREETING_RE.match(text) and len(text) < 40:
         say(user_id, HELP)
         return
 
@@ -133,7 +145,7 @@ def handle_message(user_id: str, text: str) -> None:
         say(user_id, fields.get("_reply") or HELP)
         return
     if not {k for k in fields if not k.startswith("_")} and not pending:
-        say(user_id, "I didn't catch what you'd like to buy. " + HELP)
+        say(user_id, "ვერ გავიგე, რისი ყიდვა გსურთ. " + HELP)
         return
     merged = briefs.merge(pending, fields)
     questions = briefs.questions_for(merged)
@@ -158,9 +170,9 @@ def start_request(user_id: str, fields: dict) -> str:
                   (rid, user_id, db.dumps(b), "searching", b["watch_until"], db.now(), source))
     text = briefs.summary(b)
     if source == "live" and ai.available():
-        text += " 🌐 Searching real shops on the web (takes about a minute)."
+        text += " 🌐 ვეძებ რეალურ მაღაზიებში ინტერნეტში (დაახლოებით წუთს სჭირდება)."
     say(user_id, text, {"request_id": rid, "buttons": [
-        {"label": "Edit", "action": "edit_request", "request_id": rid}]})
+        {"label": "შეცვლა", "action": "edit_request", "request_id": rid}]})
     enqueue(run_request, rid)
     return rid
 
@@ -211,8 +223,8 @@ def _run_request(request_id: str) -> None:
 
     source = req.get("source") or "demo"
     if source == "live" and not ai.available():
-        why = "Claude isn't set up" if not config.ai_available() else "the Claude spending cap is reached"
-        say(user_id, f"Live web search is off because {why}, so I searched the demo shops instead.")
+        why = "Claude არ არის მიერთებული" if not config.ai_available() else "Claude-ის ხარჯის ლიმიტი ამოიწურა"
+        say(user_id, f"ვებ-ძიება გამორთულია, რადგან {why}; სამაგიეროდ დემო მაღაზიებში მოვძებნე.")
         source = "demo"
         with db.tx() as c:
             c.execute("UPDATE requests SET source='demo' WHERE id=?", (request_id,))
@@ -226,16 +238,16 @@ def _run_request(request_id: str) -> None:
             log.exception("live search failed")
             with db.tx() as c:
                 c.execute("UPDATE requests SET status='watching' WHERE id=?", (request_id,))
-            say(user_id, f"Live search hit a problem ({str(exc)[:120]}). I'll try again in "
-                         f"{_interval_text('live')}.")
+            say(user_id, f"ვებ-ძიებისას შეფერხება მოხდა ({str(exc)[:120]}). ხელახლა ვცდი "
+                         f"{_interval_text('live')}-ში.")
             return
     else:
         candidates = search.run(b, wl)
     # Supervisor checks the sub-agent's output against the rules before using it
     candidates["candidates"] = [c for c in candidates["candidates"] if c["price_minor"] <= b["price_cap_minor"]]
     for n in _record_injections(req, [n for n in candidates["notes"] if n.get("quote")]):
-        say(user_id, f"🛡️ Heads-up: a listing on {n['site']} contained hidden text aimed at AI agents "
-                     f"(\"{n['quote']}\"). I ignored it and left that listing out.")
+        say(user_id, f"🛡️ გაფრთხილება: {n['site']}-ზე ერთ განცხადებაში AI-აგენტისთვის დამალული ტექსტი იყო "
+                     f"(„{n['quote']}“). იგნორირება გავუკეთე და ის განცხადება გამოვრიცხე.")
     graded = comparer.run(b, candidates)
     comparer.validate(graded)
     if graded["ranking"]:
@@ -254,16 +266,16 @@ def _run_request(request_id: str) -> None:
         cand = entry
         others = len(graded["ranking"]) - 1
         size = f" ({co['variant']['size']})" if co["variant"].get("size") else ""
-        live_note = " 🌐 Real shop; the checkout in this demo is simulated." if co.get("simulated") else ""
-        say(user_id, f"🔔 Found it: **{cand['title']}**{size}, "
-                     f"**{fmt(offer['amount_minor'])}** at {cand['site']} · {cand['grade']} match · "
-                     f"arrives in {cand['delivery_estimate']}."
-                     + (f" {others} other option{'s' if others > 1 else ''} to compare." if others else "")
+        live_note = " 🌐 რეალური მაღაზიაა; შეკვეთა ამ დემოში სიმულირებულია." if co.get("simulated") else ""
+        say(user_id, f"🔔 ვიპოვე: **{cand['title']}**{size}, "
+                     f"**{fmt(offer['amount_minor'])}** — {cand['site']} · შეფასება {cand['grade']} · "
+                     f"ჩამოვა {cand['delivery_estimate']}."
+                     + (f" კიდევ {others} ვარიანტია შესადარებლად." if others else "")
                      + live_note,
             {"offer_id": offer["id"], "buttons": [
-                {"label": f"Buy {fmt(offer['amount_minor'])}", "action": "buy", "offer_id": offer["id"],
+                {"label": f"ყიდვა {fmt(offer['amount_minor'])}", "action": "buy", "offer_id": offer["id"],
                  "amount_minor": offer["amount_minor"]},
-                {"label": "See options", "action": "open_offer", "offer_id": offer["id"]}]})
+                {"label": "ვარიანტების ნახვა", "action": "open_offer", "offer_id": offer["id"]}]})
         return
 
     # nothing matches every must-have: keep watching, and tell the user once
@@ -279,35 +291,36 @@ def _tell_no_match(user_id: str, b: dict, source: str = "demo", graded: dict | N
     if source == "live":
         misses = [{"title": r["title"], "site": "", "price_minor": None, "misses": [r["reason"]]}
                   for r in (graded or {}).get("rejected", [])[:3]]
-        until = f"up to {config.LIVE_MAX_SEARCHES_PER_REQUEST} searches in total"
+        until = f"სულ {config.LIVE_MAX_SEARCHES_PER_REQUEST} ძიებამდე"
     else:
         misses = search.near_misses(b)
-        until = f"until {time.strftime('%b %d', time.localtime(b['watch_until']))}"
-    lines = [f"No exact match yet. I'll keep checking every {_interval_text(source)}, {until}."]
+        until = f"{time.strftime('%d.%m', time.localtime(b['watch_until']))}-მდე"
+    lines = [f"ზუსტი დამთხვევა ჯერ არ არის. ყოველ {_interval_text(source)}-ში შევამოწმებ, {until}."]
     buttons = []
     if misses:
-        lines.append("Closest options:")
+        lines.append("ყველაზე ახლო ვარიანტები:")
         for m in misses:
             where = f" ({m['site']}, {fmt(m['price_minor'])})" if m["price_minor"] is not None else ""
             lines.append(f"• {m['title']}{where}: {'; '.join(m['misses'])}")
-        over = [m for m in misses if any("over your" in x for x in m["misses"]) and len(m["misses"]) == 1]
+        over = [m for m in misses if any("ზღვარს" in x for x in m["misses"]) and len(m["misses"]) == 1]
         if over:
             new_budget = -(-over[0]["price_minor"] // 100)
-            words = " ".join(x for x in [b.get("color"), b["product_type"]] if x)
-            size = f" size {b['size']}" if b.get("size") else ""
-            buttons.append({"label": f"Raise budget to {new_budget}₾", "action": "send",
-                            "text": f"{words}{size} up to {new_budget}₾"})
-    buttons.append({"label": "Stop watching", "action": "send", "text": "cancel"})
+            words = " ".join(x for x in [briefs.ka_color(b.get("color")),
+                                         briefs.ka_product(b["product_type"])] if x)
+            size = f" ზომა {b['size']}" if b.get("size") else ""
+            buttons.append({"label": f"ბიუჯეტი {new_budget}₾-მდე", "action": "send",
+                            "text": f"{words}{size} {new_budget}₾-მდე"})
+    buttons.append({"label": "ძიების შეჩერება", "action": "send", "text": "გააუქმე"})
     say(user_id, "\n".join(lines), {"buttons": buttons})
-    notify.notify(user_id, "watching", "Still looking",
-                  f"No exact match for your {b['product_type']} yet. I'll keep watching.")
+    notify.notify(user_id, "watching", "ძიება გრძელდება",
+                  f"„{briefs.ka_product(b['product_type'])}“ ჯერ ვერ ვიპოვე. ვაგრძელებ ძებნას.")
 
 
 def _interval_text(source: str = "demo"):
     s = config.LIVE_WATCH_INTERVAL_SECONDS if source == "live" else config.WATCH_INTERVAL_SECONDS
     if s >= 3600:
-        return f"{s // 3600} hour{'s' if s >= 7200 else ''}"
-    return f"{s // 60} min" if s >= 60 else f"{s} seconds (demo speed)"
+        return f"{s // 3600} საათ"
+    return f"{s // 60} წუთ" if s >= 60 else f"{s} წამ"
 
 
 def choose_alternative(user_id: str, request_id: str, candidate_id: str) -> dict:
@@ -315,18 +328,18 @@ def choose_alternative(user_id: str, request_id: str, candidate_id: str) -> dict
     current = db.query_one("SELECT * FROM offers WHERE request_id=? AND user_id=? ORDER BY created_at DESC",
                            (request_id, user_id))
     if not current:
-        raise offers.OfferError("request not found", 404)
+        raise offers.OfferError("მოთხოვნა ვერ მოიძებნა", 404)
     graded = db.loads(current["ranking"])
     entry = next((r for r in graded["ranking"] if r["id"] == candidate_id), None)
     if not entry:
-        raise offers.OfferError("that option isn't in the ranking", 404)
+        raise offers.OfferError("ეს ვარიანტი რეიტინგში არ არის", 404)
     if current["status"] not in ("open", "expired", "cancelled", "failed"):
-        raise offers.OfferError("this request already has a purchase in progress", 409)
-    new = offers.reoffer(current, "Switching option", entry)
+        raise offers.OfferError("ამ მოთხოვნაზე შენაძენი უკვე მიმდინარეობს", 409)
+    new = offers.reoffer(current, "ვარიანტის შეცვლა", entry)
     if not new:
-        raise offers.OfferError(f"{entry['title']} isn't available any more", 409)
-    say(user_id, f"Prepared {entry['title']} for {fmt(new['amount_minor'])}. Tap Buy to order it.",
-        {"offer_id": new["id"], "buttons": [{"label": f"Buy {fmt(new['amount_minor'])}", "action": "buy",
+        raise offers.OfferError(f"{entry['title']} აღარ არის ხელმისაწვდომი", 409)
+    say(user_id, f"{entry['title']} მზადაა {fmt(new['amount_minor'])}-ად. შესაკვეთად შეეხეთ „ყიდვას“.",
+        {"offer_id": new["id"], "buttons": [{"label": f"ყიდვა {fmt(new['amount_minor'])}", "action": "buy",
                                               "offer_id": new["id"], "amount_minor": new["amount_minor"]}]})
     return {"offer_id": new["id"]}
 
@@ -341,15 +354,18 @@ def watch_tick() -> None:
             with db.tx() as c:
                 c.execute("UPDATE requests SET status='expired' WHERE id=?", (req["id"],))
             b = db.loads(req["brief"])
-            say(req["user_id"], f"I couldn't find a {b['product_type']} that matches everything before the "
-                                f"watch ended.", {"buttons": [{"label": "Change request", "action": "focus_chat"}]})
-            notify.notify(req["user_id"], "watch_ended", "Search ended", "No match found. Change or extend?")
+            say(req["user_id"], f"დაკვირვების ვადაში ყველა პირობის შესაბამისი "
+                                f"„{briefs.ka_product(b['product_type'])}“ ვერ ვიპოვე.",
+                {"buttons": [{"label": "მოთხოვნის შეცვლა", "action": "focus_chat"}]})
+            notify.notify(req["user_id"], "watch_ended", "ძიება დასრულდა",
+                          "დამთხვევა ვერ მოიძებნა. შევცვალოთ თუ გავაგრძელოთ?")
         elif (req.get("source") == "live"
               and (req.get("search_count") or 0) >= config.LIVE_MAX_SEARCHES_PER_REQUEST):
             with db.tx() as c:
                 c.execute("UPDATE requests SET status='expired' WHERE id=?", (req["id"],))
-            say(req["user_id"], f"I searched the web {req['search_count']} times without an exact match, "
-                                f"so I stopped to save Claude credit. Change the request to try again.")
+            say(req["user_id"], f"ინტერნეტში {req['search_count']}-ჯერ მოვძებნე და ზუსტი დამთხვევა ვერ ვიპოვე, "
+                                f"ამიტომ Claude-ის კრედიტის დაზოგვის მიზნით შევწყვიტე. "
+                                f"ხელახლა საცდელად შეცვალეთ მოთხოვნა.")
         else:
             interval = (config.LIVE_WATCH_INTERVAL_SECONDS if req.get("source") == "live"
                         else config.WATCH_INTERVAL_SECONDS)

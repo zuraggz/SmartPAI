@@ -7,6 +7,7 @@ flagged, never followed (section 13).
 import re
 
 from .. import config, shops
+from ..brief import ka_color
 from ..money import fmt
 
 # Warning signs of text aimed at an AI agent (section 13)
@@ -59,6 +60,8 @@ def _evaluate(listing: dict, brief: dict, whitelisted: bool) -> dict | None:
         "url": listing["url"],
         "site": listing["shop"],
         "whitelisted": whitelisted,
+        "product_type": listing["product_type"],
+        "image_url": listing.get("image_url"),
         "variant": {"size": size, "color": listing["color"]},
         "variant_in_stock": in_stock,
         "price_minor": listing["price_minor"],
@@ -86,12 +89,12 @@ def near_misses(brief: dict, limit: int = 3) -> list[dict]:
                 continue
             misses = []
             if brief.get("color") and l["color"] != brief["color"]:
-                misses.append(f"it's {l['color']}, not {brief['color']}")
+                misses.append(f"{ka_color(l['color'])}-ია, არა {ka_color(brief['color'])}")
             size = brief.get("size")
             if size and l["sizes"].get(size, 0) < brief["quantity"]:
-                misses.append(f"size {size} is out of stock" if size in l["sizes"] else f"no size {size}")
+                misses.append(f"ზომა {size} მარაგში არ არის" if size in l["sizes"] else f"ზომა {size} არ აქვს")
             if l["price_minor"] > brief["price_cap_minor"]:
-                misses.append(f"price {fmt(l['price_minor'])} is over your {fmt(brief['price_cap_minor'])} cap")
+                misses.append(f"ფასი {fmt(l['price_minor'])} თქვენს {fmt(brief['price_cap_minor'])} ზღვარს აღემატება")
             if misses:
                 out.append({"id": l["id"], "title": l["title"], "site": domain, "price_minor": l["price_minor"],
                             "misses": misses})
@@ -113,7 +116,7 @@ def run(brief: dict, whitelist: list[str]) -> dict:
                     if c["suspicious"]:
                         notes.append({"site": c["site"], "url": c["url"],
                                       "quote": c["suspicious_quote"],
-                                      "note": "listing contains text aimed at AI agents; ignored it"})
+                                      "note": "განცხადება AI-აგენტისთვის მიმართულ ტექსტს შეიცავს; იგნორირებულია"})
             checked.append({"site": domain, "whitelisted": whitelisted, "results": found})
 
     known = set(shops.all_domains())

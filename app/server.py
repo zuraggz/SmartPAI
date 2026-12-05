@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import ai, bis_check, config, db, offers, payments, shops, supervisor, tbc
+from . import brief as briefs
 from .money import fmt, to_minor
 
 log = logging.getLogger("server")
@@ -37,13 +38,26 @@ def create_demo_user(name: str) -> dict:
     with db.tx() as c:
         c.execute("INSERT INTO users (id, name, session_token, phone, address, city, created_at) "
                   "VALUES (?,?,?,?,?,?,?)",
-                  (uid, name[:40] or "Demo user", token, "+995 555 12 34 56", "12 Rustaveli Ave, apt 4",
+                  (uid, name[:40] or "მომხმარებელი", token, "+995 555 12 34 56", "რუსთაველის გამზ. 12, ბინა 4",
                    "Tbilisi", db.now()))
         for i, d in enumerate(DEMO_WHITELIST):
             c.execute("INSERT INTO whitelist (user_id, position, domain) VALUES (?,?,?)", (uid, i, d))
     payments.seed_wallet(uid)
-    offers.say(uid, f"Hi {name or 'there'}! {supervisor.HELP}")
+    offers.say(uid, f"გამარჯობა, {name or 'მეგობარო'}! {supervisor.HELP}")
     return {"user_id": uid, "token": token}
+
+
+def _orders_with_art(uid: str) -> list[dict]:
+    """Orders plus what the app needs to draw the item (type and colour from the offer)."""
+    rows = db.query("SELECT o.*, f.candidate, f.checkout FROM orders o JOIN offers f ON f.id=o.offer_id "
+                    "WHERE o.user_id=? ORDER BY o.created_at DESC", (uid,))
+    out = []
+    for r in rows:
+        cand, co = db.loads(r.pop("candidate")), db.loads(r.pop("checkout"))
+        out.append({**r, "product_type": cand.get("product_type"), "image_url": cand.get("image_url"),
+                    "color": co.get("variant", {}).get("color") or cand.get("variant", {}).get("color"),
+                    "size": co.get("variant", {}).get("size"), "site": r["shop_domain"]})
+    return out
 
 
 def state(user: dict) -> dict:
@@ -54,7 +68,8 @@ def state(user: dict) -> dict:
     for r in db.query("SELECT * FROM requests WHERE user_id=? ORDER BY created_at DESC LIMIT 20", (uid,)):
         b = db.loads(r["brief"])
         reqs.append({"id": r["id"], "status": r["status"], "summary": " ".join(
-            x for x in [b.get("color"), b["product_type"], f"size {b['size']}" if b.get("size") else None,
+            x for x in [briefs.ka_color(b.get("color")), briefs.ka_product(b["product_type"]),
+                        f"ზომა {b['size']}" if b.get("size") else None,
                         f"≤ {fmt(b['budget_minor'])}"] if x), "watch_until": r["watch_until"]})
     out = {
         "user": {"id": uid, "name": user["name"], "phone": user["phone"], "address": user["address"],
@@ -69,7 +84,7 @@ def state(user: dict) -> dict:
             "ORDER BY id DESC LIMIT 120) ORDER BY id", (uid,))],
         "offers": [offers.view(o) for o in offer_rows],
         "requests": reqs,
-        "orders": db.query("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC", (uid,)),
+        "orders": _orders_with_art(uid),
         "notifications": db.query("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30", (uid,)),
         "whitelist": supervisor.whitelist(uid),
         "ledger": db.query("SELECT amount_minor, kind, offer_id, created_at FROM ledger_entries WHERE user_id=? "
@@ -89,21 +104,21 @@ def state(user: dict) -> dict:
 def mock_bank_page(pay_id: str) -> str:
     p = tbc.tpay().get_payment(pay_id)
     raw = tbc.tpay().payments[pay_id]
-    what = "Save a card for one-tap payments" if raw["save_card"] else f"Pay {fmt(p['amount_minor'])}"
+    what = "ბარათის შენახვა ერთშეხებიანი გადახდისთვის" if raw["save_card"] else f"გადახდა {fmt(p['amount_minor'])}"
     pid = html.escape(pay_id)
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Mock payment page</title><link rel="stylesheet" href="/static/style.css"></head>
+<title>გადახდის გვერდი</title><link rel="stylesheet" href="/static/style.css"></head>
 <body class="mockbank"><div class="mb-card">
-<div class="mb-ribbon">MOCK PAYMENT PAGE · NO REAL MONEY</div>
-<p class="mb-note">In production the user is sent to the bank's own hosted payment page here and types
-their card there. This app never sees card details.</p>
+<div class="mb-ribbon">სადემონსტრაციო გადახდის გვერდი · რეალური ფული არ მოძრაობს</div>
+<p class="mb-note">რეალურ გარემოში მომხმარებელი აქ ბანკის საკუთარ გვერდზე გადადის და ბარათს იქ შეიყვანს.
+ეს აპლიკაცია ბარათის მონაცემებს არასდროს ხედავს.</p>
 <h2>{html.escape(what)}</h2>
-<p class="muted">Payment {pid} · {html.escape(raw['description'])}</p>
-<label>Card number<input value="4000 0000 0000 0002 (test)" disabled></label>
-<div class="row"><label>Expiry<input value="12/29" disabled></label><label>CVC<input value="•••" disabled></label></div>
+<p class="muted">გადახდა {pid} · {html.escape(raw['description'])}</p>
+<label>ბარათის ნომერი<input value="4000 0000 0000 0002 (სატესტო)" disabled></label>
+<div class="row"><label>ვადა<input value="12/29" disabled></label><label>CVC<input value="•••" disabled></label></div>
 <form method="post"><input type="hidden" name="action" value="pay">
 <button class="primary big">{html.escape(what)}</button></form>
-<form method="post"><input type="hidden" name="action" value="cancel"><button class="link">Cancel</button></form>
+<form method="post"><input type="hidden" name="action" value="cancel"><button class="link">გაუქმება</button></form>
 </div></body></html>"""
 
 
@@ -135,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
         if n > 64_000:
-            raise ApiError("body too large", 413)
+            raise ApiError("მოთხოვნა ძალიან დიდია", 413)
         raw = self.rfile.read(n) if n else b""
         if not raw:
             return {}
@@ -144,9 +159,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = json.loads(raw.decode("utf-8"))
         except ValueError:
-            raise ApiError("invalid JSON")
+            raise ApiError("არასწორი JSON")
         if not isinstance(data, dict):
-            raise ApiError("JSON object expected")
+            raise ApiError("მოსალოდნელია JSON ობიექტი")
         return data
 
     def _user(self) -> dict:
@@ -154,13 +169,13 @@ class Handler(BaseHTTPRequestHandler):
         token = auth[7:] if auth.startswith("Bearer ") else ""
         user = db.query_one("SELECT * FROM users WHERE session_token=?", (token,)) if token else None
         if not user:
-            raise ApiError("sign in first", 401)
+            raise ApiError("ჯერ გაიარეთ ავტორიზაცია", 401)
         return user
 
     def _static(self, rel: str):
         path = (WEB / rel).resolve()
         if WEB.resolve() not in path.parents or not path.is_file():
-            raise ApiError("not found", 404)
+            raise ApiError("ვერ მოიძებნა", 404)
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript",):
             ctype += "; charset=utf-8"
@@ -179,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": str(e)})
         except Exception:
             log.error("unhandled error on %s %s\n%s", method, path, traceback.format_exc())
-            self._json(500, {"error": "internal error"})
+            self._json(500, {"error": "შიდა შეცდომა"})
 
     def do_GET(self):
         self._dispatch("GET")
@@ -223,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
                 cid = str(self._body().get("candidate_id", ""))
                 return self._json(200, supervisor.choose_alternative(user["id"], m.group(1), cid))
             n = supervisor.cancel_requests(user["id"], m.group(1))
-            offers.say(user["id"], "Search stopped." if n else "That search had already finished.")
+            offers.say(user["id"], "ძიება შეჩერებულია." if n else "ეს ძიება უკვე დასრულებული იყო.")
             return self._json(200, {"cancelled": n})
 
         if method == "POST" and path == "/api/notifications/read":
@@ -242,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
         # tpay callback: {"PaymentId": "..."}. Answer 200 quickly, then always check the status.
         if method == "POST" and path == "/tpay/callback":
             if config.TBC_MODE == "production" and self.client_address[0] not in TPAY_CALLBACK_IPS:
-                raise ApiError("forbidden", 403)
+                raise ApiError("აკრძალულია", 403)
             pay_id = str(self._body().get("PaymentId", ""))
             if pay_id:
                 payments.handle_tpay_notification(pay_id)
@@ -258,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
         if m and isinstance(tbc.tpay(), tbc.MockTpay):
             pay_id = m.group(1)
             if pay_id not in tbc.tpay().payments:
-                raise ApiError("unknown payment", 404)
+                raise ApiError("უცნობი გადახდა", 404)
             if method == "GET":
                 return self._send(200, mock_bank_page(pay_id).encode(), "text/html; charset=utf-8")
             action = self._body().get("action")
@@ -273,28 +288,28 @@ class Handler(BaseHTTPRequestHandler):
             action = path.rsplit("/", 1)[1]
             if action == "restock":
                 l = shops.demo_restock(body.get("listing_id", "k3"), body.get("size", "L"), 2)
-                return self._json(200, {"ok": True, "message": f"{l['title']} restocked at {l['shop']}"})
+                return self._json(200, {"ok": True, "message": f"{l['title']} შეივსო მაღაზიაში {l['shop']}"})
             if action == "price":
                 lid = body.get("listing_id")
                 l = shops.demo_change_price(lid, body.get("price"))
-                return self._json(200, {"ok": True, "message": f"{l['title']} now costs {fmt(l['price_minor'])}"})
+                return self._json(200, {"ok": True, "message": f"{l['title']} ახლა ღირს {fmt(l['price_minor'])}"})
             if action == "fail":
                 shops.demo_fail_next_order(True)
-                return self._json(200, {"ok": True, "message": "The next shop order will fail"})
+                return self._json(200, {"ok": True, "message": "შემდეგი შეკვეთა მაღაზიაში ჩაიშლება"})
             if action == "expire":
                 with db.tx() as c:
                     n = c.execute("UPDATE offers SET expires_at=? WHERE user_id=? AND status='open'",
                                   (db.now() - 1, user["id"])).rowcount
-                return self._json(200, {"ok": True, "message": f"{n} open offer(s) expired"})
+                return self._json(200, {"ok": True, "message": f"{n} ღია შეთავაზებას ვადა გაუვიდა"})
             if action == "search-mode":
                 mode = str(body.get("mode", ""))
                 if mode not in ("demo", "live"):
-                    raise ApiError("mode must be demo or live")
+                    raise ApiError("რეჟიმი უნდა იყოს demo ან live")
                 config.SEARCH_MODE = mode
                 note = "" if mode == "demo" or ai.available() else (
-                    " Claude isn't available, so searches will fall back to the demo shops.")
-                return self._json(200, {"ok": True, "message": f"New requests search: "
-                                        f"{'real shops on the web' if mode == 'live' else 'demo shops'}.{note}"})
+                    " Claude მიუწვდომელია, ამიტომ ძიება დემო მაღაზიებზე გადაერთვება.")
+                return self._json(200, {"ok": True, "message": f"ახალი მოთხოვნები მოიძებნება: "
+                                        f"{'რეალურ მაღაზიებში ინტერნეტში' if mode == 'live' else 'დემო მაღაზიებში'}.{note}"})
             if action == "bis-check":
                 report = bis_check.run_sandbox_check()
                 return self._json(200, {"ok": report["ok"], "message": report["message"], "report": report})
@@ -308,15 +323,15 @@ class Handler(BaseHTTPRequestHandler):
                               "payment_methods", "orders", "notifications", "security_events", "whitelist",
                               "users"):
                         c.execute(f"DELETE FROM {t}")
-                return self._json(200, {"ok": True, "message": "Demo reset"})
-        raise ApiError("not found", 404)
+                return self._json(200, {"ok": True, "message": "დემო განულდა"})
+        raise ApiError("ვერ მოიძებნა", 404)
 
 
 def serve():
     db.connect(config.DB_PATH)
     supervisor.start_background()
     httpd = ThreadingHTTPServer((config.HOST, config.PORT), Handler)
-    print(f"One-Tap Shopping demo on {config.PUBLIC_BASE_URL}  (TBC_MODE={config.TBC_MODE}, "
+    print(f"One-Tap Shopping (ka) on {config.PUBLIC_BASE_URL}  (TBC_MODE={config.TBC_MODE}, "
           f"payments={config.USER_PAYMENT_MODE}, search={config.SEARCH_MODE}, "
           f"Claude={'on' if config.ai_available() else 'off'})",
           flush=True)

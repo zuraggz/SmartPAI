@@ -11,7 +11,7 @@ def notify(user_id: str, kind: str, title: str, body: str, offer_id: str | None 
 
 def offer_found(offer: dict, candidate: dict, checkout: dict) -> None:
     size = f" ({checkout['variant']['size']})" if checkout["variant"].get("size") else ""
-    title = f"Found it: {candidate['title'][:60]}{size}, {fmt(offer['amount_minor'])}"
-    body = (f"at {checkout['shop_domain']} · {candidate['grade']} match · "
-            f"arrives in {candidate['delivery_estimate']}")
+    title = f"ვიპოვე: {candidate['title'][:60]}{size}, {fmt(offer['amount_minor'])}"
+    body = (f"{checkout['shop_domain']} · შეფასება {candidate['grade']} · "
+            f"ჩამოვა {candidate['delivery_estimate']}")
     notify(offer["user_id"], "offer", title, body, offer["id"])
