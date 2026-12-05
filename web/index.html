@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>One-Tap Shopping · Demo</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="stage">
+  <!-- the phone -->
+  <div class="phone" id="phone">
+    <div class="statusbar"><span id="clock">9:41</span><span class="sb-right">5G ▮▮▮ 🔋</span></div>
+
+    <div id="banner" class="banner hidden" role="alert"></div>
+
+    <!-- sign in -->
+    <section id="login" class="screen login">
+      <div class="logo">🛍️</div>
+      <h1>One-Tap Shopping</h1>
+      <p class="muted">Tell the AI what you want. Tap Buy when it finds it.</p>
+      <input id="login-name" placeholder="Your name" maxlength="40" autocomplete="off">
+      <button id="login-btn" class="primary big">Start demo</button>
+      <p class="tiny muted">Demo account: 200₾ wallet, delivery to Tbilisi, fake shops, mock payments.</p>
+    </section>
+
+    <!-- app -->
+    <section id="app" class="hidden">
+      <header class="topbar">
+        <div><div class="title" id="tab-title">Assistant</div><div class="tiny muted" id="mode-line"></div></div>
+        <button class="pill" id="wallet-pill" data-tab="wallet">—</button>
+      </header>
+
+      <main>
+        <div class="tab" id="tab-chat">
+          <div id="chat" class="chat"></div>
+          <form id="chat-form" class="composer">
+            <input id="chat-input" placeholder="e.g. black shirt, size L, up to 50₾" autocomplete="off" maxlength="500">
+            <button class="send" aria-label="Send">➤</button>
+          </form>
+        </div>
+        <div class="tab hidden" id="tab-offers"><div id="offers"></div></div>
+        <div class="tab hidden" id="tab-wallet"><div id="wallet"></div></div>
+        <div class="tab hidden" id="tab-orders"><div id="orders"></div></div>
+      </main>
+
+      <nav class="tabbar">
+        <button data-tab="chat" class="active"><span>💬</span>Chat</button>
+        <button data-tab="offers"><span>🔔</span>Offers<b id="offer-badge" class="badge hidden"></b></button>
+        <button data-tab="wallet"><span>👛</span>Wallet</button>
+        <button data-tab="orders"><span>📦</span>Orders</button>
+      </nav>
+    </section>
+
+    <!-- offer sheet -->
+    <div id="sheet" class="sheet hidden"><div class="sheet-body" id="sheet-body"></div></div>
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <!-- demo controls, outside the phone -->
+  <aside class="demo" id="demo">
+    <h2>Demo controls</h2>
+    <p class="muted tiny">Stand-ins for things that happen in the real world. Not part of the user's app.</p>
+
+    <h3>Try saying</h3>
+    <div class="chips">
+      <button class="chip" data-say="black shirt, size L, max 50₾">black shirt, size L, max 50₾</button>
+      <button class="chip" data-say="red shirt size L up to 55₾">red shirt size L up to 55₾ <em>(sold out → watch)</em></button>
+      <button class="chip" data-say="I want a hoodie">I want a hoodie <em>(asks questions)</em></button>
+      <button class="chip" data-say="black shirt size L for $20">black shirt size L for $20</button>
+      <button class="chip" data-say="show my whitelist">show my whitelist</button>
+    </div>
+
+    <h3>Search source</h3>
+    <div class="seg" id="search-mode">
+      <button data-mode="demo">Demo shops <em>(free)</em></button>
+      <button data-mode="live">Real web 🌐 <em>(Claude credit)</em></button>
+    </div>
+    <div id="ai-meter" class="tiny muted"></div>
+
+    <h3>TBC BIS sandbox</h3>
+    <div class="ctl"><button data-demo="bis-check">Run BIS sandbox check</button></div>
+    <div id="bis-result" class="tiny muted">Sends TBC's documented test requests to the sandbox (no real money).</div>
+
+    <h3>Shops</h3>
+    <div class="ctl"><button data-demo="restock">Restock red flannel shirt (L)</button></div>
+    <div class="ctl">
+      <button data-demo="price">Change price of</button>
+      <select id="price-listing"></select>
+      <input id="price-value" type="number" min="1" step="1" value="49"> ₾
+    </div>
+    <div class="ctl"><button data-demo="fail">Make the next shop order fail</button></div>
+    <div class="ctl"><button data-demo="expire">Expire open offers</button></div>
+
+    <h3>Security log</h3>
+    <div id="security" class="tiny muted">No prompt-injection attempts seen yet.</div>
+
+    <h3>Session</h3>
+    <div class="ctl"><button data-demo="reset" class="danger">Reset demo</button></div>
+    <div id="mode-info" class="tiny muted"></div>
+  </aside>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

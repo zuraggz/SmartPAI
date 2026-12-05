@@ -1,0 +1,3 @@
+# Nothing is required to run the demo (standard library only).
+# Optional: Claude parses the user's requests when this is installed and credentials are set.
+anthropic

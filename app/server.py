@@ -1,0 +1,326 @@
+"""Backend API (CLAUDE.md 2 and 15). Standard library only.
+
+The browser app only ever talks to these endpoints. Every bank call happens here.
+"""
+import html
+import json
+import logging
+import mimetypes
+import re
+import secrets
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from . import ai, bis_check, config, db, offers, payments, shops, supervisor, tbc
+from .money import fmt, to_minor
+
+log = logging.getLogger("server")
+WEB = config.ROOT / "web"
+TPAY_CALLBACK_IPS = {"193.104.20.44", "193.104.20.45", "185.52.80.44", "185.52.80.45"}
+
+
+class ApiError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+# ---------------------------------------------------------------------------
+# users and state
+# ---------------------------------------------------------------------------
+DEMO_WHITELIST = ["modashop.demo", "tbilisi-wear.demo"]
+
+
+def create_demo_user(name: str) -> dict:
+    uid, token = db.new_id("u"), secrets.token_urlsafe(24)
+    with db.tx() as c:
+        c.execute("INSERT INTO users (id, name, session_token, phone, address, city, created_at) "
+                  "VALUES (?,?,?,?,?,?,?)",
+                  (uid, name[:40] or "Demo user", token, "+995 555 12 34 56", "12 Rustaveli Ave, apt 4",
+                   "Tbilisi", db.now()))
+        for i, d in enumerate(DEMO_WHITELIST):
+            c.execute("INSERT INTO whitelist (user_id, position, domain) VALUES (?,?,?)", (uid, i, d))
+    payments.seed_wallet(uid)
+    offers.say(uid, f"Hi {name or 'there'}! {supervisor.HELP}")
+    return {"user_id": uid, "token": token}
+
+
+def state(user: dict) -> dict:
+    uid = user["id"]
+    pay = payments.user_payments()
+    offer_rows = db.query("SELECT * FROM offers WHERE user_id=? ORDER BY created_at DESC LIMIT 30", (uid,))
+    reqs = []
+    for r in db.query("SELECT * FROM requests WHERE user_id=? ORDER BY created_at DESC LIMIT 20", (uid,)):
+        b = db.loads(r["brief"])
+        reqs.append({"id": r["id"], "status": r["status"], "summary": " ".join(
+            x for x in [b.get("color"), b["product_type"], f"size {b['size']}" if b.get("size") else None,
+                        f"≤ {fmt(b['budget_minor'])}"] if x), "watch_until": r["watch_until"]})
+    out = {
+        "user": {"id": uid, "name": user["name"], "phone": user["phone"], "address": user["address"],
+                 "city": user["city"]},
+        "mode": {"tbc": config.TBC_MODE, "payment": config.USER_PAYMENT_MODE, "ai": ai.available(),
+                 "search": config.SEARCH_MODE, "mock_bank": isinstance(tbc.tpay(), tbc.MockTpay),
+                 "bis_keys": bool(config.TBC_BIS_CLIENT_ID and config.TBC_BIS_CLIENT_SECRET)},
+        "ai": ai.status(),
+        "wallet": pay.summary(uid),
+        "chat": [{**m, "meta": db.loads(m["meta"])} for m in db.query(
+            "SELECT * FROM (SELECT id, role, text, meta, created_at FROM chat WHERE user_id=? "
+            "ORDER BY id DESC LIMIT 120) ORDER BY id", (uid,))],
+        "offers": [offers.view(o) for o in offer_rows],
+        "requests": reqs,
+        "orders": db.query("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC", (uid,)),
+        "notifications": db.query("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30", (uid,)),
+        "whitelist": supervisor.whitelist(uid),
+        "ledger": db.query("SELECT amount_minor, kind, offer_id, created_at FROM ledger_entries WHERE user_id=? "
+                           "ORDER BY id DESC LIMIT 25", (uid,)),
+        "security_events": db.query(
+            "SELECT s.site, s.url, s.quote, s.created_at FROM security_events s JOIN requests r "
+            "ON r.id=s.request_id WHERE r.user_id=? ORDER BY s.id DESC LIMIT 10", (uid,)),
+    }
+    if config.TBC_MODE != "production":
+        out["demo"] = shops.demo_status()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# mock bank page (stands in for the bank's hosted payment page in mock mode)
+# ---------------------------------------------------------------------------
+def mock_bank_page(pay_id: str) -> str:
+    p = tbc.tpay().get_payment(pay_id)
+    raw = tbc.tpay().payments[pay_id]
+    what = "Save a card for one-tap payments" if raw["save_card"] else f"Pay {fmt(p['amount_minor'])}"
+    pid = html.escape(pay_id)
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Mock payment page</title><link rel="stylesheet" href="/static/style.css"></head>
+<body class="mockbank"><div class="mb-card">
+<div class="mb-ribbon">MOCK PAYMENT PAGE · NO REAL MONEY</div>
+<p class="mb-note">In production the user is sent to the bank's own hosted payment page here and types
+their card there. This app never sees card details.</p>
+<h2>{html.escape(what)}</h2>
+<p class="muted">Payment {pid} · {html.escape(raw['description'])}</p>
+<label>Card number<input value="4000 0000 0000 0002 (test)" disabled></label>
+<div class="row"><label>Expiry<input value="12/29" disabled></label><label>CVC<input value="•••" disabled></label></div>
+<form method="post"><input type="hidden" name="action" value="pay">
+<button class="primary big">{html.escape(what)}</button></form>
+<form method="post"><input type="hidden" name="action" value="cancel"><button class="link">Cancel</button></form>
+</div></body></html>"""
+
+
+# ---------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "OneTapDemo/1.0"
+
+    def log_message(self, fmt_, *args):  # quiet; never logs bodies (no secrets in logs)
+        log.debug("%s %s", self.address_string(), fmt_ % args)
+
+    # ---- helpers
+    def _send(self, status, body: bytes, ctype="application/json; charset=utf-8", headers=None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status, obj):
+        self._send(status, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"))
+
+    def _redirect(self, location):
+        self._send(303, b"", "text/plain", {"Location": location})
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 64_000:
+            raise ApiError("body too large", 413)
+        raw = self.rfile.read(n) if n else b""
+        if not raw:
+            return {}
+        if "application/x-www-form-urlencoded" in (self.headers.get("Content-Type") or ""):
+            return {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise ApiError("invalid JSON")
+        if not isinstance(data, dict):
+            raise ApiError("JSON object expected")
+        return data
+
+    def _user(self) -> dict:
+        auth = self.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        user = db.query_one("SELECT * FROM users WHERE session_token=?", (token,)) if token else None
+        if not user:
+            raise ApiError("sign in first", 401)
+        return user
+
+    def _static(self, rel: str):
+        path = (WEB / rel).resolve()
+        if WEB.resolve() not in path.parents or not path.is_file():
+            raise ApiError("not found", 404)
+        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript",):
+            ctype += "; charset=utf-8"
+        self._send(200, path.read_bytes(), ctype)
+
+    def _dispatch(self, method):
+        url = urlparse(self.path)
+        path = url.path.rstrip("/") or "/"
+        try:
+            self._route(method, path, parse_qs(url.query))
+        except ApiError as e:
+            self._json(e.status, {"error": str(e)})
+        except offers.OfferError as e:
+            self._json(e.http_status, {"error": str(e)})
+        except ValueError as e:
+            self._json(400, {"error": str(e)})
+        except Exception:
+            log.error("unhandled error on %s %s\n%s", method, path, traceback.format_exc())
+            self._json(500, {"error": "internal error"})
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    # ---- routes
+    def _route(self, method, path, qs):
+        demo_allowed = config.TBC_MODE != "production"
+
+        if method == "GET" and path == "/":
+            return self._static("index.html")
+        if method == "GET" and path.startswith("/static/"):
+            return self._static(path[len("/static/"):])
+
+        if method == "POST" and path == "/api/login":
+            name = str(self._body().get("name", "")).strip()
+            return self._json(200, create_demo_user(name))
+        if method == "GET" and path == "/api/state":
+            return self._json(200, state(self._user()))
+        if method == "POST" and path == "/api/chat":
+            user = self._user()
+            supervisor.handle_message(user["id"], str(self._body().get("text", "")))
+            return self._json(200, {"ok": True})
+
+        m = re.fullmatch(r"/api/offers/([\w-]+)/buy", path)
+        if method == "POST" and m:
+            user, body = self._user(), self._body()
+            amount = body.get("amount_minor")
+            result = offers.tap_buy(user["id"], m.group(1),
+                                    client_amount_minor=int(amount) if amount is not None else None,
+                                    device_id=str(body.get("device_id", ""))[:64] or None,
+                                    confirmed=bool(body.get("confirmed")))
+            return self._json(200, result)
+
+        m = re.fullmatch(r"/api/requests/([\w-]+)/(choose|cancel)", path)
+        if method == "POST" and m:
+            user = self._user()
+            if m.group(2) == "choose":
+                cid = str(self._body().get("candidate_id", ""))
+                return self._json(200, supervisor.choose_alternative(user["id"], m.group(1), cid))
+            n = supervisor.cancel_requests(user["id"], m.group(1))
+            offers.say(user["id"], "Search stopped." if n else "That search had already finished.")
+            return self._json(200, {"cancelled": n})
+
+        if method == "POST" and path == "/api/notifications/read":
+            user = self._user()
+            with db.tx() as c:
+                c.execute("UPDATE notifications SET read=1 WHERE user_id=?", (user["id"],))
+            return self._json(200, {"ok": True})
+
+        if method == "POST" and path == "/api/wallet/topups":
+            user = self._user()
+            amount = to_minor(str(self._body().get("amount", "")) or "0")
+            return self._json(200, payments.start_topup(user["id"], amount))
+        if method == "POST" and path == "/api/cards":
+            return self._json(200, payments.start_save_card(self._user()["id"]))
+
+        # tpay callback: {"PaymentId": "..."}. Answer 200 quickly, then always check the status.
+        if method == "POST" and path == "/tpay/callback":
+            if config.TBC_MODE == "production" and self.client_address[0] not in TPAY_CALLBACK_IPS:
+                raise ApiError("forbidden", 403)
+            pay_id = str(self._body().get("PaymentId", ""))
+            if pay_id:
+                payments.handle_tpay_notification(pay_id)
+            return self._json(200, {"ok": True})
+        if method == "GET" and path == "/payments/return":
+            ref = (qs.get("ref") or [""])[0]
+            row = db.query_one("SELECT provider_ref FROM payments WHERE external_id=?", (ref,))
+            if row and row["provider_ref"]:
+                payments.handle_tpay_notification(row["provider_ref"])
+            return self._redirect("/#wallet")
+
+        m = re.fullmatch(r"/mock-bank/pay/([\w-]+)", path)
+        if m and isinstance(tbc.tpay(), tbc.MockTpay):
+            pay_id = m.group(1)
+            if pay_id not in tbc.tpay().payments:
+                raise ApiError("unknown payment", 404)
+            if method == "GET":
+                return self._send(200, mock_bank_page(pay_id).encode(), "text/html; charset=utf-8")
+            action = self._body().get("action")
+            p = tbc.tpay().simulate_customer_pays(pay_id, succeed=(action == "pay"))
+            payments.handle_tpay_notification(pay_id)  # what the bank's callback would trigger
+            return self._redirect(p["returnurl"])
+
+        # ---- demo controls (never in production)
+        if demo_allowed and method == "POST" and path.startswith("/api/demo/"):
+            user = self._user()
+            body = self._body()
+            action = path.rsplit("/", 1)[1]
+            if action == "restock":
+                l = shops.demo_restock(body.get("listing_id", "k3"), body.get("size", "L"), 2)
+                return self._json(200, {"ok": True, "message": f"{l['title']} restocked at {l['shop']}"})
+            if action == "price":
+                lid = body.get("listing_id")
+                l = shops.demo_change_price(lid, body.get("price"))
+                return self._json(200, {"ok": True, "message": f"{l['title']} now costs {fmt(l['price_minor'])}"})
+            if action == "fail":
+                shops.demo_fail_next_order(True)
+                return self._json(200, {"ok": True, "message": "The next shop order will fail"})
+            if action == "expire":
+                with db.tx() as c:
+                    n = c.execute("UPDATE offers SET expires_at=? WHERE user_id=? AND status='open'",
+                                  (db.now() - 1, user["id"])).rowcount
+                return self._json(200, {"ok": True, "message": f"{n} open offer(s) expired"})
+            if action == "search-mode":
+                mode = str(body.get("mode", ""))
+                if mode not in ("demo", "live"):
+                    raise ApiError("mode must be demo or live")
+                config.SEARCH_MODE = mode
+                note = "" if mode == "demo" or ai.available() else (
+                    " Claude isn't available, so searches will fall back to the demo shops.")
+                return self._json(200, {"ok": True, "message": f"New requests search: "
+                                        f"{'real shops on the web' if mode == 'live' else 'demo shops'}.{note}"})
+            if action == "bis-check":
+                report = bis_check.run_sandbox_check()
+                return self._json(200, {"ok": report["ok"], "message": report["message"], "report": report})
+            if action == "shop-cancel":
+                return self._json(200, offers.cancel_order_and_refund(user["id"], str(body.get("order_id"))))
+            if action == "reset":
+                shops.reset()
+                tbc.reset_mocks()
+                with db.tx() as c:
+                    for t in ("chat", "requests", "offers", "approvals", "ledger_entries", "payments",
+                              "payment_methods", "orders", "notifications", "security_events", "whitelist",
+                              "users"):
+                        c.execute(f"DELETE FROM {t}")
+                return self._json(200, {"ok": True, "message": "Demo reset"})
+        raise ApiError("not found", 404)
+
+
+def serve():
+    db.connect(config.DB_PATH)
+    supervisor.start_background()
+    httpd = ThreadingHTTPServer((config.HOST, config.PORT), Handler)
+    print(f"One-Tap Shopping demo on {config.PUBLIC_BASE_URL}  (TBC_MODE={config.TBC_MODE}, "
+          f"payments={config.USER_PAYMENT_MODE}, search={config.SEARCH_MODE}, "
+          f"Claude={'on' if config.ai_available() else 'off'})",
+          flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
