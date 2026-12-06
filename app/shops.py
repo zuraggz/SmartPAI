@@ -244,6 +244,33 @@ def demo_change_price(listing_id: str, new_price) -> dict:
         return copy.deepcopy(_listings[listing_id])
 
 
+# New stock for the daily-research demo: each press puts the next of these on a shop's shelf.
+NEW_ITEMS = [
+    ("modashop.demo", "შავი სელის პერანგი, გრძელი მკლავი", "shirt", "black", "linen", "long", "45",
+     {"M": 2, "L": 2, "XL": 1}, "ახალი კოლექცია: შავი სელის პერანგი, გრძელი მკლავი."),
+    ("tbilisi-wear.demo", "შავი ფლანელის პერანგი", "shirt", "black", "cotton", "long", "49",
+     {"M": 1, "L": 2}, "ახალი: რბილი შავი ფლანელის პერანგი, ბამბა."),
+    ("modashop.demo", "შავი ჰუდი, ოვერსაიზი", "hoodie", "black", "cotton", "long", "69",
+     {"M": 2, "L": 2, "XL": 2}, "ახალი: შავი ოვერსაიზ ჰუდი, ბამბა."),
+    ("tbilisi-wear.demo", "თეთრი რბილი კეცები", "sneakers", "white", "leather", None, "99",
+     {"41": 2, "42": 2, "43": 1}, "ახალი: თეთრი ტყავის კეცები, რბილი ძირი."),
+]
+
+
+def demo_add_new_item() -> dict:
+    """Puts the next NEW_ITEMS entry in its shop (no photo: the app draws the product)."""
+    with _lock:
+        n = sum(1 for k in _listings if k.startswith("n")) + 1
+        shop, title, ptype, color, material, sleeve, price, sizes, desc = NEW_ITEMS[(n - 1) % len(NEW_ITEMS)]
+        lid = f"n{n}"
+        _listings[lid] = {
+            "id": lid, "shop": shop, "title": title, "product_type": ptype, "color": color,
+            "material": material, "sleeve": sleeve, "price_minor": to_minor(price), "sizes": dict(sizes),
+            "condition": "new", "description": desc, "url": f"https://{shop}/p/{lid}", "image_url": None,
+        }
+        return copy.deepcopy(_listings[lid])
+
+
 def demo_fail_next_order(on: bool = True) -> None:
     global _fail_next_order
     with _lock:

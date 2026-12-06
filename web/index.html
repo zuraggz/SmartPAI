@@ -45,6 +45,7 @@
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1.8 1.8 0 0 0 1.8 1.6h5.6a1.8 1.8 0 0 0 1.8-1.6L17.5 7"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4.2L19.4 8.8a2.1 2.1 0 0 0 0-3L18.2 4.6a2.1 2.1 0 0 0-3 0L4 15.8V20Z"/><path d="m13.6 6.2 4.2 4.2"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 3 3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="m7 21-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
 </defs></svg>
 
@@ -77,6 +78,7 @@
         <div class="tb-left"><div class="title mt" id="tab-title"><span class="brand">SMARTP<b class="ai">AI</b></span></div>
           <div class="tiny muted" id="mode-line"></div></div>
         <div class="tb-right">
+          <button class="pill histbtn" id="chat-history" title="ჩატების ისტორია" aria-label="ჩატების ისტორია"><svg class="ic sm"><use href="#i-clock"/></svg></button>
           <button class="pill newchat" id="new-chat" title="ახალი ჩატი" aria-label="ახალი ჩატი"><svg class="ic sm"><use href="#i-edit"/></svg><span>ახალი ჩატი</span></button>
           <button class="pill" id="wallet-pill" data-tab="profile" data-view="finance" aria-label="ფინანსები">—</button>
         </div>
@@ -134,6 +136,7 @@
 
     <h3><svg class="ic sm"><use href="#i-store"/></svg>მაღაზიები</h3>
     <div class="ctl"><button data-demo="restock">წითელი პერანგის შევსება</button></div>
+    <div class="ctl"><button data-demo="daily-new-item">ახალი ნივთი მაღაზიაში</button></div>
     <div class="ctl">
       <button data-demo="price">ფასი</button>
       <select id="price-listing"></select>
@@ -141,6 +144,12 @@
     </div>
     <div class="ctl"><button data-demo="fail">შეკვეთა ჩაიშალოს</button></div>
     <div class="ctl"><button data-demo="expire">ვადის გასვლა</button></div>
+
+    <h3><svg class="ic sm"><use href="#i-clock"/></svg>დრო</h3>
+    <div class="ctl"><button data-demo="next-day" class="next-day">+1 დღე ⏩</button></div>
+    <div class="tiny muted">გვაჩვენებს, რას იპოვიდნენ აგენტები ხვალ: თავიდან ამოწმებს დაკვირვებულ ძიებებს
+      (ნამდვილად დღეში ერთხელ) და უშვებს ყოველდღიურ ძიებებს — ლოდინის გარეშე. მაგ.: „წითელი პერანგის შევსება“
+      ან „ახალი ნივთი მაღაზიაში“ → „+1 დღე“.</div>
 
     <h3><svg class="ic sm"><use href="#i-shield"/></svg>უსაფრთხოება</h3>
     <div id="security" class="tiny muted">ჯერ მავნე ტექსტი არ შეგვხვედრია.</div>

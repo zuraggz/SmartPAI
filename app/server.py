@@ -12,7 +12,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import ai, bis_check, config, db, offers, payments, shops, supervisor, tbc
+from . import ai, bis_check, config, daily, db, offers, payments, shops, supervisor, tbc
 from . import brief as briefs
 from .money import fmt, to_minor
 from .agents import buyer
@@ -21,6 +21,57 @@ log = logging.getLogger("server")
 WEB = config.ROOT / "web"
 TPAY_CALLBACK_IPS = {"193.104.20.44", "193.104.20.45", "185.52.80.44", "185.52.80.45"}
 
+
+
+# ---------------------------------------------------------------------------
+# chat history: each "New chat" starts the next conversation number; old ones are kept read-only
+# ---------------------------------------------------------------------------
+def _current_conversation(uid: str) -> int:
+    row = db.query_one("SELECT current_conversation FROM users WHERE id=?", (uid,))
+    return (row and row["current_conversation"]) or 1
+
+
+def new_conversation(uid: str) -> dict:
+    with db.tx() as c:
+        cur = c.execute("SELECT current_conversation FROM users WHERE id=?", (uid,)).fetchone()[0] or 1
+        used = c.execute("SELECT COUNT(*) FROM chat WHERE user_id=? AND conversation=?", (uid, cur)).fetchone()[0]
+        if used:            # an empty chat isn't saved to history; tapping New chat twice changes nothing
+            cur += 1
+            c.execute("UPDATE users SET current_conversation=? WHERE id=?", (cur, uid))
+    supervisor._pending.pop(uid, None)   # a half-answered question belongs to the old chat
+    return {"ok": True, "conversation": cur, "archived": bool(used)}
+
+
+def _chat_title(text: str | None) -> str:
+    text = re.sub(r"\s+", " ", (text or "")).strip()
+    return (text[:38].rstrip() + "…") if len(text) > 40 else (text or "საუბარი")
+
+
+def conversation_list(uid: str) -> list[dict]:
+    cur = _current_conversation(uid)
+    rows = db.query(
+        "SELECT conversation AS id, COUNT(*) AS messages, MIN(created_at) AS started_at, "
+        "MAX(created_at) AS last_at, "
+        "(SELECT text FROM chat f WHERE f.user_id=c.user_id AND f.conversation=c.conversation AND f.role='user' "
+        " ORDER BY f.id LIMIT 1) AS first_user_text "
+        "FROM chat c WHERE user_id=? GROUP BY conversation ORDER BY conversation DESC LIMIT 100", (uid,))
+    return [{"id": r["id"], "title": _chat_title(r["first_user_text"]), "messages": r["messages"],
+             "started_at": r["started_at"], "last_at": r["last_at"], "current": r["id"] == cur} for r in rows]
+
+
+def conversation(uid: str, number: int) -> dict:
+    msgs = [{**m, "meta": db.loads(m["meta"])} for m in db.query(
+        "SELECT id, role, text, meta, created_at FROM chat WHERE user_id=? AND conversation=? ORDER BY id LIMIT 500",
+        (uid, number))]
+    if not msgs:
+        raise ApiError("ჩატი ვერ მოიძებნა", 404)
+    # the offer cards shown in that chat, even if they are older than the 30 the main screen loads
+    ids = sorted({m["meta"]["offer_id"] for m in msgs if m["meta"] and m["meta"].get("offer_id")})
+    rows = db.query(f"SELECT * FROM offers WHERE user_id=? AND id IN ({','.join('?' * len(ids))})",
+                    (uid, *ids)) if ids else []
+    first = next((m["text"] for m in msgs if m["role"] == "user"), None)
+    return {"id": number, "title": _chat_title(first), "current": number == _current_conversation(uid),
+            "messages": msgs, "offers": [offers.view(o) for o in rows]}
 
 class ApiError(Exception):
     def __init__(self, message, status=400):
@@ -95,13 +146,17 @@ def state(user: dict) -> dict:
         "ai": ai.status(),
         "wallet": pay.summary(uid),
         "chat": [{**m, "meta": db.loads(m["meta"])} for m in db.query(
-            "SELECT * FROM (SELECT id, role, text, meta, created_at FROM chat WHERE user_id=? "
-            "ORDER BY id DESC LIMIT 120) ORDER BY id", (uid,))],
+            "SELECT * FROM (SELECT id, role, text, meta, created_at FROM chat WHERE user_id=? AND conversation="
+            "(SELECT current_conversation FROM users WHERE id=?) ORDER BY id DESC LIMIT 120) ORDER BY id",
+            (uid, uid))],
         "offers": [offers.view(o) for o in offer_rows],
         "requests": reqs,
         "orders": _orders_with_art(uid),
         "notifications": db.query("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30", (uid,)),
         "whitelist": supervisor.whitelist(uid),
+        "daily": daily.list_for(uid),
+        "daily_limits": {"max_active": config.DAILY_RESEARCH_MAX_ACTIVE, "days": config.DAILY_RESEARCH_DAYS,
+                         "default_time": config.DAILY_RESEARCH_DEFAULT_TIME},
         "ledger": db.query("SELECT amount_minor, kind, offer_id, created_at FROM ledger_entries WHERE user_id=? "
                            "ORDER BY id DESC LIMIT 25", (uid,)),
         "security_events": db.query(
@@ -203,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route(method, path, parse_qs(url.query))
         except ApiError as e:
             self._json(e.status, {"error": str(e)})
-        except offers.OfferError as e:
+        except (offers.OfferError, daily.DailyError) as e:
             self._json(e.http_status, {"error": str(e)})
         except ValueError as e:
             self._json(400, {"error": str(e)})
@@ -275,12 +330,38 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "domain": domain, "whitelist": domains})
         if method == "GET" and path == "/api/state":
             return self._json(200, state(self._user()))
-        if method == "POST" and path == "/api/chat/clear":
-            # "New chat": removes this user's messages only. Offers, orders, wallet and searches stay.
-            user = self._user()
-            with db.tx() as c:
-                n = c.execute("DELETE FROM chat WHERE user_id=?", (user["id"],)).rowcount
-            return self._json(200, {"ok": True, "deleted": n})
+        if method == "POST" and path in ("/api/chat/new", "/api/chat/clear"):
+            # "New chat": the current conversation moves to history and an empty one starts.
+            # Nothing is deleted. Offers, orders, wallet and searches stay.
+            return self._json(200, new_conversation(self._user()["id"]))
+        if method == "POST" and path == "/api/daily":
+            # daily research: {request_id | id, action: on|off|time|run|delete, time?, from?: chat|profile}
+            user, body = self._user(), self._body()
+            action, rid, req_id = str(body.get("action", "")), body.get("id"), body.get("request_id")
+            rid = str(rid) if rid else None
+            req_id = str(req_id) if req_id else None
+            if action in ("on", "off"):
+                if not (rid or req_id):
+                    raise ApiError("მიუთითეთ მოთხოვნა")
+                out = daily.set_enabled(user["id"], research_id=rid, request_id=req_id, enabled=action == "on",
+                                        announce=body.get("from") == "chat")
+                return self._json(200, {"ok": True, "daily": out})
+            if not rid:
+                raise ApiError("მიუთითეთ ყოველდღიური ძიება")
+            if action == "time":
+                return self._json(200, {"ok": True, "daily": daily.set_time(user["id"], rid, body.get("time"))})
+            if action == "run":
+                daily.run_now(user["id"], rid)
+                return self._json(200, {"ok": True, "message": "ვეძებ ახალ ვარიანტებს…"})
+            if action == "delete":
+                daily.delete(user["id"], rid)
+                return self._json(200, {"ok": True})
+            raise ApiError("უცნობი მოქმედება")
+        if method == "GET" and path == "/api/chats":
+            return self._json(200, {"chats": conversation_list(self._user()["id"])})
+        m = re.fullmatch(r"/api/chats/(\d{1,9})", path)
+        if method == "GET" and m:
+            return self._json(200, conversation(self._user()["id"], int(m.group(1))))
         if method == "POST" and path == "/api/chat":
             user = self._user()
             supervisor.handle_message(user["id"], str(self._body().get("text", "")))
@@ -358,6 +439,18 @@ class Handler(BaseHTTPRequestHandler):
                 lid = body.get("listing_id")
                 l = shops.demo_change_price(lid, body.get("price"))
                 return self._json(200, {"ok": True, "message": f"{l['title']} ახლა ღირს {fmt(l['price_minor'])}"})
+            if action == "daily-new-item":
+                l = shops.demo_add_new_item()
+                return self._json(200, {"ok": True, "message": f"ახალი ნივთი: {l['title']} · "
+                                        f"{fmt(l['price_minor'])} · {l['shop']}"})
+            if action in ("next-day", "daily-next-day"):
+                r = supervisor.advance_one_day(user["id"])
+                parts = [f"{r['watching']} დაკვირვება" if r["watching"] else None,
+                         f"{r['daily']} ყოველდღიური ძიება" if r["daily"] else None]
+                parts = [p for p in parts if p]
+                return self._json(200, {"ok": True, "message": ("+1 დღე: შემოწმდა " + " და ".join(parts)) if parts
+                                        else "+1 დღე: შესამოწმებელი არაფერია (დაკვირვება და ყოველდღიური ძიება არ არის)",
+                                        **r})
             if action == "fail":
                 shops.demo_fail_next_order(True)
                 return self._json(200, {"ok": True, "message": "შემდეგი შეკვეთა მაღაზიაში ჩაიშლება"})
@@ -385,6 +478,7 @@ class Handler(BaseHTTPRequestHandler):
                 tbc.reset_mocks()
                 with db.tx() as c:
                     for t in ("chat", "requests", "offers", "approvals", "ledger_entries", "payments",
+                              "daily_research", "research_seen",
                               "payment_methods", "orders", "notifications", "security_events", "whitelist",
                               "users"):
                         c.execute(f"DELETE FROM {t}")

@@ -115,8 +115,8 @@ def _whitelist_command(user_id: str, text: str) -> str | None:
 # ---------------------------------------------------------------------------
 def _user_says(user_id: str, text: str):
     with db.tx() as c:
-        c.execute("INSERT INTO chat (user_id, role, text, created_at) VALUES (?,?,?,?)",
-                  (user_id, "user", text, db.now()))
+        c.execute("INSERT INTO chat (user_id, conversation, role, text, created_at) "
+                  "VALUES (?,(SELECT current_conversation FROM users WHERE id=?),?,?,?)", (user_id, user_id, "user", text, db.now()))
 
 
 def handle_message(user_id: str, text: str) -> None:
@@ -188,6 +188,8 @@ def cancel_requests(user_id: str, request_id: str | None = None) -> int:
             c.execute("UPDATE requests SET status='cancelled' WHERE id=?", (rid,))
             c.execute("UPDATE offers SET status='cancelled', reason='request cancelled' "
                       "WHERE request_id=? AND status='open'", (rid,))
+        from . import daily
+        daily.disable_for_requests(c, ids)
     return len(ids)
 
 
@@ -239,7 +241,7 @@ def _run_request(request_id: str) -> None:
             with db.tx() as c:
                 c.execute("UPDATE requests SET status='watching' WHERE id=?", (request_id,))
             say(user_id, f"ვებ-ძიებისას შეფერხება მოხდა ({str(exc)[:120]}). ხელახლა ვცდი "
-                         f"{_interval_text('live')}-ში.")
+                         f"{_retry_text('live')}.")
             return
     else:
         candidates = search.run(b, wl)
@@ -295,7 +297,7 @@ def _tell_no_match(user_id: str, b: dict, source: str = "demo", graded: dict | N
     else:
         misses = search.near_misses(b)
         until = f"{time.strftime('%d.%m', time.localtime(b['watch_until']))}-მდე"
-    lines = [f"ზუსტი დამთხვევა ჯერ არ არის. ყოველ {_interval_text(source)}-ში შევამოწმებ, {until}."]
+    lines = [f"ზუსტი დამთხვევა ჯერ არ არის. {_interval_text(source)} შევამოწმებ, {until}."]
     buttons = []
     if misses:
         lines.append("ყველაზე ახლო ვარიანტები:")
@@ -316,11 +318,32 @@ def _tell_no_match(user_id: str, b: dict, source: str = "demo", graded: dict | N
                   f"„{briefs.ka_product(b['product_type'])}“ ჯერ ვერ ვიპოვე. ვაგრძელებ ძებნას.")
 
 
-def _interval_text(source: str = "demo"):
-    s = config.LIVE_WATCH_INTERVAL_SECONDS if source == "live" else config.WATCH_INTERVAL_SECONDS
+def _interval_seconds(source: str = "demo") -> int:
+    return config.LIVE_WATCH_INTERVAL_SECONDS if source == "live" else config.WATCH_INTERVAL_SECONDS
+
+
+def _interval_text(source: str = "demo") -> str:
+    """How often an unmatched search is checked: "დღეში ერთხელ", "ყოველ 2 დღეში", "ყოველ 6 საათში"."""
+    s = _interval_seconds(source)
+    if s == 86400:
+        return "დღეში ერთხელ"
+    if s % 86400 == 0:
+        return f"ყოველ {s // 86400} დღეში"
     if s >= 3600:
-        return f"{s // 3600} საათ"
-    return f"{s // 60} წუთ" if s >= 60 else f"{s} წამ"
+        return f"ყოველ {s // 3600} საათში"
+    return f"ყოველ {s // 60} წუთში" if s >= 60 else f"ყოველ {s} წამში"
+
+
+def _retry_text(source: str = "demo") -> str:
+    """When the next check happens: "ხვალ", "2 დღეში", "6 საათში"."""
+    s = _interval_seconds(source)
+    if s == 86400:
+        return "ხვალ"
+    if s % 86400 == 0:
+        return f"{s // 86400} დღეში"
+    if s >= 3600:
+        return f"{s // 3600} საათში"
+    return f"{s // 60} წუთში" if s >= 60 else f"{s} წამში"
 
 
 def choose_alternative(user_id: str, request_id: str, candidate_id: str) -> dict:
@@ -373,8 +396,23 @@ def watch_tick() -> None:
                         else config.WATCH_INTERVAL_SECONDS)
             if not req["last_search_at"] or now - req["last_search_at"] >= interval:
                 run_request(req["id"])
+    from . import daily
+    daily.tick(enqueue)
     offers.release_stale_holds()
     offers.poll_transfers()
+
+
+def advance_one_day(user_id: str) -> dict:
+    """Demo panel "+1 დღე": what the next day would bring, without waiting. Every search this user is
+    watching is checked again now, and every daily research runs now. Same rules as the real checks."""
+    from . import daily
+    watched = 0
+    for req in db.query("SELECT * FROM requests WHERE user_id=? AND status='watching'", (user_id,)):
+        if req.get("source") == "live" and (req.get("search_count") or 0) >= config.LIVE_MAX_SEARCHES_PER_REQUEST:
+            continue    # used up its web searches; the watcher stops it with a message
+        enqueue(run_request, req["id"])
+        watched += 1
+    return {"watching": watched, "daily": daily.run_all_now(user_id)}
 
 
 def _watcher():

@@ -144,24 +144,17 @@ function boot() {
 window.addEventListener("load", () => { const p = $("#phone"); if (p) p.scrollTop = 0; });
 
 // ---------------------------------------------------------------- ახალი ჩატი
-// First tap asks "გასუფთავება?", a second tap within 3 s clears. Only messages go; offers, orders and
-// the wallet stay.
+// The current chat moves to history (nothing is deleted), so one tap is enough.
 $("#new-chat").addEventListener("click", async () => {
-  const btn = $("#new-chat");
-  if (!btn.classList.contains("armed")) {
-    btn.classList.add("armed"); btn.querySelector("span").textContent = "გავასუფთავო?";
-    clearTimeout(btn._t);
-    btn._t = setTimeout(() => { btn.classList.remove("armed"); btn.querySelector("span").textContent = "ახალი ჩატი"; }, 3000);
-    return;
-  }
-  clearTimeout(btn._t); btn.classList.remove("armed"); btn.querySelector("span").textContent = "ახალი ჩატი";
   try {
-    await api("POST", "/api/chat/clear");
+    const r = await api("POST", "/api/chat/new");
     if (S) S.chat = [];
     lastHash = ""; renderChat(); refresh();
+    toast(r.archived ? "წინა ჩატი ისტორიაში შეინახა" : "უკვე ახალ ჩატში ხართ");
     $("#chat-input").focus();
   } catch (e) { toast(e.message); }
 });
+$("#chat-history").addEventListener("click", () => openHistory());
 
 // ---------------------------------------------------------------- ტაბები
 const TITLES = { chat: "ასისტენტი", offers: "შეთავაზებები", profile: "პროფილი", orders: "შეკვეთები" };
@@ -173,6 +166,7 @@ function showTab(name) {
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $("#tab-title").replaceChildren(name === "chat" ? brand() : TITLES[name]);
   $("#new-chat").classList.toggle("hidden", name !== "chat");
+  $("#chat-history").classList.toggle("hidden", name !== "chat");
   history.replaceState(null, "", "#" + name);
   if (name === "chat") scrollChat();
 }
@@ -220,6 +214,7 @@ function doAction(b) {
   if (b.action === "buy") return buy(b.offer_id);
   if (b.action === "open_offer") return openOffer(b.offer_id);
   if (b.action === "open_wallet") return openProfile("finance");
+  if (b.action === "open_daily") return openProfile("daily");
   if (b.action === "open_orders") return showTab("orders");
   if (b.action === "edit_request" || b.action === "focus_chat") { showTab("chat"); $("#chat-input").focus(); }
 }
@@ -227,16 +222,17 @@ function doAction(b) {
 // შეტყობინების დასაწყისში მოსული emoji -> ხატულა
 const LEADS = [["🔔", "bell", "m-find", "ნაპოვნია"], ["✅", "check", "m-ok", "შესრულდა"],
   ["❌", "x", "m-bad", "ვერ მოხერხდა"], ["⚠️", "alert", "m-warn", "ყურადღება"],
-  ["🛡️", "shield", "m-warn", "უსაფრთხოება"], ["🌐", "globe", "m-find", "ვები"]];
+  ["🛡️", "shield", "m-warn", "უსაფრთხოება"], ["🌐", "globe", "m-find", "ვები"],
+  ["🔄", "repeat", "m-find", "ყოველდღიური ძიება"]];
 
-function renderChat() {
-  const c = $("#chat");
-  const atBottom = c.scrollHeight - c.scrollTop - c.clientHeight < 70;
-  c.replaceChildren();
-  for (const m of S.chat) {
+// live = the current chat (offer cards with Buy, reply buttons); otherwise an old chat, read-only
+function chatNodes(messages, live) {
+  const out = [];
+  for (const m of messages) {
     const offerId = m.meta && m.meta.offer_id;
-    const offer = offerId && S.offers.find((o) => o.offer_id === offerId);
-    if (offer && m.role === "assistant") { c.append(offerCard(offer, true)); continue; }
+    const offer = offerId && findOffer(offerId);
+    if (offer && m.role === "assistant" && !m.text.startsWith("🔄")) {
+      out.push(live ? offerCard(offer, true) : historyOfferCard(offer)); continue; }
 
     let text = m.text, head = null;
     if (m.role === "assistant") {
@@ -246,10 +242,18 @@ function renderChat() {
     }
     const bubble = el("div", { class: "msg " + m.role }, head, rich(text));
     const btns = (m.meta && m.meta.buttons || []).filter((b) => b.action !== "buy" && b.action !== "open_offer");
-    if (btns.length && m.role === "assistant")
+    if (live && btns.length && m.role === "assistant")
       bubble.append(el("div", { class: "btns" }, btns.map((b) => el("button", { onclick: () => doAction(b) }, b.label))));
-    c.append(bubble);
+    out.push(bubble);
+    if (offer && m.role === "assistant") out.push(live ? offerCard(offer, true) : historyOfferCard(offer));
   }
+  return out;
+}
+
+function renderChat() {
+  const c = $("#chat");
+  const atBottom = c.scrollHeight - c.scrollTop - c.clientHeight < 70;
+  c.replaceChildren(...chatNodes(S.chat, true));
   const searching = S.requests.some((r) => r.status === "searching");
   if (!S.chat.length && !waiting && !searching)
     c.append(el("div", { class: "chat-empty" },
@@ -268,6 +272,78 @@ async function sendChat(text) {
 }
 $("#chat-form").addEventListener("submit", (e) => {
   e.preventDefault(); const i = $("#chat-input"); const t = i.value; i.value = ""; sendChat(t); });
+
+// ---------------------------------------------------------------- ჩატების ისტორია
+let sheetView = null;              // null | {kind: "history", chats} | {kind: "conv", conv}
+const histOffers = new Map();      // offers shown in old chats (can be older than the 30 in S.offers)
+function findOffer(id) { return (S && S.offers.find((x) => x.offer_id === id)) || histOffers.get(id); }
+
+function fmtWhen(ts) {
+  const d = new Date(ts * 1000), now = new Date(), y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  const hm = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+  if (d.toDateString() === now.toDateString()) return "დღეს, " + hm;
+  if (d.toDateString() === y.toDateString()) return "გუშინ, " + hm;
+  const t = new Date(now); t.setDate(now.getDate() + 1);
+  if (d.toDateString() === t.toDateString()) return "ხვალ, " + hm;
+  return `${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}, ${hm}`;
+}
+
+async function openHistory() {
+  openOfferId = null; sheetView = { kind: "history", chats: null };
+  renderSheet(); $("#sheet").classList.remove("hidden"); $("#sheet-body").scrollTop = 0;
+  let chats = [];
+  try { chats = (await api("GET", "/api/chats")).chats; } catch (e) { toast(e.message); }
+  if (sheetView && sheetView.kind === "history") { sheetView.chats = chats; renderSheet(); }
+}
+
+async function openConversation(chat) {
+  if (chat.current) { closeSheet(); showTab("chat"); return; }
+  try {
+    const conv = await api("GET", `/api/chats/${chat.id}`);
+    conv.offers.forEach((o) => histOffers.set(o.offer_id, o));
+    sheetView = { kind: "conv", conv }; renderSheet(); $("#sheet-body").scrollTop = 0;
+  } catch (e) { toast(e.message); }
+}
+
+function historyOfferCard(o) {
+  return el("button", { class: "card order-card alt pickable", "aria-label": `${o.item.title} — დეტალები`,
+      onclick: () => openOffer(o.offer_id) },
+    productArt(o.item.product_type, o.item.variant.color, "sm", "", o.item.image_url),
+    el("div", { style: "flex:1;min-width:0;text-align:left" },
+      el("div", { style: "font-size:13px" }, o.item.title),
+      el("div", { class: "row tiny muted" }, el("span", { class: "mono" }, fmt(o.amount_minor)), "·", o.item.site)),
+    statusChip(OFFER_STATUS, o.status, o.expired), icon("chev", "ic sm chev"));
+}
+
+function historySheet() {
+  if (sheetView.kind === "conv") {
+    const c = sheetView.conv;
+    return [
+      el("div", { class: "sub-head" },
+        el("button", { class: "back", "aria-label": "უკან", onclick: () => openHistory() }, icon("back", "ic sm"), "ისტორია"),
+        el("div", { class: "sub-title tiny" }, icon("clock", "ic sm"), fmtWhen(c.messages[0].created_at))),
+      el("div", { class: "hist-title" }, c.title),
+      el("div", { class: "chat hist-chat" }, chatNodes(c.messages, false)),
+      el("div", { class: "tiny muted hist-note" }, icon("chat", "ic xs"), "ძველი ჩატი მხოლოდ სანახავია"),
+    ];
+  }
+  const head = el("div", { class: "sub-head" },
+    el("div", { class: "sub-title" }, icon("clock", "ic sm"), "ჩატების ისტორია"),
+    el("button", { class: "icon-btn", "aria-label": "დახურვა", onclick: closeSheet }, icon("x", "ic sm")));
+  const chats = sheetView.chats;
+  if (!chats) return [head, el("div", { class: "empty" }, icon("clock"), "იტვირთება…")];
+  if (!chats.some((c) => !c.current))
+    return [head, el("div", { class: "empty" }, icon("chat"),
+      "ძველი ჩატები ჯერ არ არის. „ახალი ჩატი“ ამ საუბარს აქ შეინახავს.")];
+  return [head, el("div", { class: "card menu" }, chats.map((c) =>
+    el("button", { class: "menu-row", "aria-label": c.title, onclick: () => openConversation(c) },
+      el("div", { class: "ir" }, icon("chat", "ic sm")),
+      el("div", { class: "mt-txt" },
+        el("div", { class: "t hist-row-title" }, c.title),
+        el("div", { class: "s tiny muted" }, `${fmtWhen(c.last_at)} · ${c.messages} შეტყობინება`)),
+      c.current ? el("span", { class: "meta live" }, "მიმდინარე") : icon("chev", "ic sm chev"))))];
+}
 
 // ---------------------------------------------------------------- ყიდვა + ანიმაცია
 function setBuyState(offerId, state, ms) {
@@ -332,7 +408,7 @@ function offerCard(o, inChat = false) {
           ? el("button", { class: "primary buy", onclick: () => buy(o.offer_id) },
               icon("bag", "ic sm"), state === "pending" ? "..." : "ყიდვა")
           : statusChip(OFFER_STATUS, o.status, o.expired))));
-  if (inChat) card.classList.add("in-chat");
+  if (inChat) { card.classList.add("in-chat"); const t = dailyToggle(o.request_id); if (t) card.append(t); }
   return card;
 }
 
@@ -366,7 +442,7 @@ function renderOffers() {
 }
 
 function openOffer(id) { openOfferId = id; renderSheet(); $("#sheet").classList.remove("hidden"); }
-function closeSheet() { openOfferId = null; $("#sheet").classList.add("hidden"); }
+function closeSheet() { openOfferId = null; sheetView = null; $("#sheet").classList.add("hidden"); }
 $("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(); });
 
 const CRIT = { preference_match: ["spark", 40], price: ["tag", 25], seller_trust: ["shield", 20], delivery: ["truck", 15] };
@@ -378,8 +454,9 @@ function bars(b) {
 }
 
 function renderSheet() {
-  const o = S.offers.find((x) => x.offer_id === openOfferId);
   const body = $("#sheet-body");
+  if (!openOfferId && sheetView) { body.replaceChildren(el("div", { class: "grip" }), ...historySheet()); return; }
+  const o = findOffer(openOfferId);
   if (!o) { body.replaceChildren(el("div", { class: "grip" }), el("div", { class: "empty" }, icon("clock"), "იტვირთება…")); return; }
   const live = o.status === "open" && !o.expired;
   const state = buyState.get(o.offer_id) || "";
@@ -417,6 +494,7 @@ function renderSheet() {
             icon("clock", "ic xs"), el("span", { id: "offer-timer", class: "mono" }, timerText(o))) : null,
     o.expired ? el("button", { class: "secondary", style: "width:100%", onclick: () => buy(o.offer_id) },
       icon("undo", "ic sm"), "ფასის შემოწმება") : null,
+    dailyToggle(o.request_id),
     o.alternatives.length ? el("div", { class: "section-title" }, icon("search", "ic sm"), "სხვა ვარიანტები") : null,
     o.alternatives.map((a) => {
       // mid-payment (approved / paid) is the only time another option can't be opened
@@ -507,9 +585,12 @@ function openProfile(view = "menu") {
 function renderProfile(force = false) {
   if (!S) return;
   if (editingAccount && !force) return;
+  // don't rebuild under the user's fingers while they pick a time
+  if (!force && document.activeElement && document.activeElement.classList.contains("daily-time")) return;
   const v = profileView;
   const sig = JSON.stringify([v, editingAccount,
-    v === "menu" ? [S.user, S.wallet.available_minor, S.wallet.mode, S.whitelist.length] : null,
+    v === "menu" ? [S.user, S.wallet.available_minor, S.wallet.mode, S.whitelist.length, dailyMenuText()] : null,
+    v === "daily" ? S.daily : null,
     v === "finance" ? [S.wallet, S.ledger] : null,
     v === "shops" ? S.whitelist : null,
     v === "account" ? S.user : null]);
@@ -518,7 +599,8 @@ function renderProfile(force = false) {
   const typed = $("#shop-url") ? $("#shop-url").value : "";
   const box = $("#profile");
   box.replaceChildren(...clean([
-    v === "finance" ? financeView() : v === "shops" ? shopsView(typed) : v === "account" ? accountView() : profileMenu(),
+    v === "finance" ? financeView() : v === "shops" ? shopsView(typed) : v === "account" ? accountView()
+      : v === "daily" ? dailyView() : profileMenu(),
   ]));
 }
 
@@ -548,9 +630,93 @@ function profileMenu() {
         w.mode === "wallet" ? `ბალანსი ${fmt(w.available_minor)} · მოძრაობა` : "ბარათი · მოძრაობა"),
       row("shops", "store", "სანდო მაღაზიები",
         n ? `${n} მაღაზია · AI აქ ეძებს პირველად` : "დაამატეთ მაღაზია ბმულით"),
+      row("daily", "repeat", "ყოველდღიური ძიება", dailyMenuText()),
       row("account", "user", "ექაუნთი", "მეილი, ტელეფონი, მისამართი")),
     el("button", { class: "link danger", style: "margin:6px 0 0", onclick: signOut }, icon("logout", "ic sm"), "გასვლა"),
   ];
+}
+
+// ---------------------------------------------------------------- ყოველდღიური ძიება
+function switchBtn(on, label, onToggle) {
+  return el("button", { class: "switch" + (on ? " on" : ""), role: "switch", "aria-checked": on ? "true" : "false",
+    "aria-label": label, title: label, onclick: (e) => { e.stopPropagation(); onToggle(!on); } }, el("i"));
+}
+
+async function dailyAction(body, okText) {
+  try {
+    const r = await api("POST", "/api/daily", body);
+    if (okText || r.message) toast(okText || r.message);
+    await refresh(); renderProfile(true);
+    return r;
+  } catch (e) { toast(e.message); }
+}
+
+// the switch under a search result (one per request)
+function dailyToggle(requestId) {
+  if (!S || !requestId) return null;
+  const req = S.requests.find((r) => r.id === requestId);
+  if (req && req.status === "cancelled") return null;
+  const d = S.daily.find((x) => x.request_id === requestId), on = !!(d && d.enabled);
+  return el("div", { class: "daily-row", onclick: (e) => e.stopPropagation() },
+    el("div", { class: "dr-txt" }, icon("repeat", "ic sm"),
+      el("div", {}, el("div", { class: "dr-t" }, "ყოველდღიური ძიება"),
+        el("div", { class: "tiny muted" }, on ? `ყოველდღე ${d.run_at}-ზე · მხოლოდ ახალი ვარიანტები`
+          : "ყოველდღე მოვძებნი და გაცნობებთ ახალზე"))),
+    switchBtn(on, "ყოველდღიური ძიება", (next) =>
+      dailyAction({ request_id: requestId, action: next ? "on" : "off", from: "chat" },
+        next ? null : "ყოველდღიური ძიება გამოირთო")));
+}
+
+function dailyMenuText() {
+  const n = S.daily.filter((d) => d.enabled).length;
+  return n ? `${n} აქტიური · ახალ ვარიანტებს ყოველდღე ეძებს` : "ჩართეთ ჩატში, ძიების შედეგის ქვეშ";
+}
+
+function dailyView() {
+  const L = S.daily_limits, list = S.daily, active = list.filter((d) => d.enabled).length;
+  const out = [subHeader("ყოველდღიური ძიება", "repeat"),
+    el("div", { class: "tiny muted daily-intro" },
+      `ყოველდღე ეძებს თქვენს მოთხოვნას და გატყობინებთ მხოლოდ ახალ ვარიანტებზე ან ფასის კლებაზე. ` +
+      `თავისით არაფერს ყიდულობს. აქტიური ${active}/${L.max_active} · თითო ${L.days} დღე.`)];
+  if (!list.length) {
+    out.push(el("div", { class: "empty" }, icon("repeat"),
+      "ჯერ არაფერია. ჩატში, ძიების შედეგის ქვეშ ჩართეთ „ყოველდღიური ძიება“."));
+    return out;
+  }
+  for (const d of list) out.push(dailyCard(d));
+  return out;
+}
+
+function dailyCard(d) {
+  const L = S.daily_limits;
+  const status = d.enabled ? `შემდეგი: ${fmtWhen(d.next_run_at)}`
+    : d.expired ? `${L.days} დღე გავიდა — შეჩერდა` : "გამორთულია";
+  const last = d.last_run_at ? `ბოლო: ${fmtWhen(d.last_run_at)} · ${d.last_result}` : "ჯერ არ გაშვებულა";
+  const time = el("input", { type: "time", class: "daily-time", value: d.run_at, "aria-label": "გაშვების დრო",
+    onchange: (e) => { if (e.target.value && e.target.value !== d.run_at)
+      dailyAction({ id: d.id, action: "time", time: e.target.value }, `დრო შეიცვალა: ${e.target.value}`); } });
+  return el("div", { class: "card daily-card" + (d.enabled ? "" : " off") },
+    el("div", { class: "between" },
+      el("div", { class: "dc-title" }, d.summary),
+      switchBtn(d.enabled, d.enabled ? "გამორთვა" : "ჩართვა",
+        (next) => dailyAction({ id: d.id, action: next ? "on" : "off" }, next ? "ჩაირთო" : "გამოირთო"))),
+    el("div", { class: "dc-line" }, icon("clock", "ic xs"), "ყოველდღე", time,
+      el("span", { class: "tiny muted" }, "თბილისის დროით")),
+    el("div", { class: "tiny muted dc-status" }, status),
+    el("div", { class: "tiny muted" }, last),
+    d.source === "live" ? el("div", { class: "tiny muted row" }, icon("globe", "ic xs"),
+      "ვები · თითო ძიება Claude-ის კრედიტს იყენებს") : null,
+    el("div", { class: "dc-actions" },
+      d.enabled ? el("button", { class: "secondary", onclick: () => dailyAction({ id: d.id, action: "run" }) },
+        icon("search", "ic sm"), "ახლავე მოძებნე")
+        : el("button", { class: "secondary", onclick: () => dailyAction({ id: d.id, action: "on" }, "ჩაირთო") },
+          icon("repeat", "ic sm"), d.expired ? "გაგრძელება" : "ჩართვა"),
+      d.latest_offer_id && findOffer(d.latest_offer_id)
+        ? el("button", { class: "secondary", onclick: () => openOffer(d.latest_offer_id) }, icon("bag", "ic sm"), "ბოლო შედეგი")
+        : null,
+      el("button", { class: "icon-btn danger", "aria-label": "წაშლა", title: "წაშლა",
+        onclick: () => { if (confirm(`წავშალო „${d.summary}“-ის ყოველდღიური ძიება?`))
+          dailyAction({ id: d.id, action: "delete" }, "წაიშალა"); } }, icon("trash", "ic sm"))));
 }
 
 function financeView() {
@@ -715,8 +881,12 @@ function renderDemo() {
   panel.classList.toggle("hidden", !S.demo);
   if (!S.demo) return;
   const sel = $("#price-listing");
-  if (!sel.options.length) for (const [id, l] of Object.entries(S.demo.listings))
-    sel.append(el("option", { value: id }, `${l.title} (${l.shop})`));
+  const listings = Object.entries(S.demo.listings);
+  if (sel.options.length !== listings.length) {
+    const keep = sel.value; sel.replaceChildren();
+    for (const [id, l] of listings) sel.append(el("option", { value: id }, `${l.title} (${l.shop})`));
+    if (keep) sel.value = keep;
+  }
   const sec = $("#security"); sec.replaceChildren();
   if (!S.security_events.length) sec.textContent = "ჯერ მავნე ტექსტი არ შეგვხვედრია.";
   const seen = new Map();

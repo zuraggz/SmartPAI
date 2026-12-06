@@ -10,7 +10,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, session_token TEXT UNIQUE,
-    phone TEXT, address TEXT, city TEXT, created_at REAL NOT NULL, email TEXT
+    phone TEXT, address TEXT, city TEXT, created_at REAL NOT NULL, email TEXT,
+    current_conversation INTEGER DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS whitelist (
     user_id TEXT NOT NULL, position INTEGER NOT NULL, domain TEXT NOT NULL,
@@ -18,7 +19,8 @@ CREATE TABLE IF NOT EXISTS whitelist (
 );
 CREATE TABLE IF NOT EXISTS chat (
     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, role TEXT NOT NULL,
-    text TEXT NOT NULL, meta TEXT, created_at REAL NOT NULL
+    text TEXT NOT NULL, meta TEXT, created_at REAL NOT NULL,
+    conversation INTEGER DEFAULT 1          -- "New chat" starts the next number; old ones stay as history
 );
 CREATE TABLE IF NOT EXISTS requests (
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL,
@@ -76,6 +78,20 @@ MIGRATIONS = [
     "ALTER TABLE requests ADD COLUMN search_count INTEGER DEFAULT 0",
     "ALTER TABLE requests ADD COLUMN source TEXT DEFAULT 'demo'",
     "ALTER TABLE users ADD COLUMN email TEXT",
+    "ALTER TABLE users ADD COLUMN current_conversation INTEGER DEFAULT 1",
+    "ALTER TABLE chat ADD COLUMN conversation INTEGER DEFAULT 1",
+    "CREATE INDEX IF NOT EXISTS chat_by_conversation ON chat (user_id, conversation, id)",
+    # daily research (app/daily.py): one row per request the user asked to re-search every day
+    """CREATE TABLE IF NOT EXISTS daily_research (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
+        enabled INTEGER NOT NULL DEFAULT 1, run_at TEXT NOT NULL,      -- HH:MM, Tbilisi time
+        next_run_at REAL NOT NULL, last_run_at REAL, last_result TEXT, last_new INTEGER,
+        runs INTEGER DEFAULT 0, expires_at REAL NOT NULL, expired_notified INTEGER DEFAULT 0,
+        created_at REAL NOT NULL)""",
+    # items already shown for a daily research, with the lowest price shown
+    """CREATE TABLE IF NOT EXISTS research_seen (
+        research_id TEXT NOT NULL, item_key TEXT NOT NULL, price_minor INTEGER NOT NULL,
+        created_at REAL NOT NULL, PRIMARY KEY (research_id, item_key))""",
 ]
 
 _lock = threading.RLock()

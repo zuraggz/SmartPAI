@@ -77,7 +77,7 @@ if SEARCH_MODE not in {"demo", "live"}:
     raise SystemExit(f"SEARCH_MODE must be demo or live, not {SEARCH_MODE!r}")
 SEARCH_MAX_WEB_SEARCHES = int(env("SEARCH_MAX_WEB_SEARCHES", "5"))   # per live search
 SEARCH_MAX_FETCHES = int(env("SEARCH_MAX_FETCHES", "4"))             # pages read per live search
-LIVE_WATCH_INTERVAL_SECONDS = int(env("LIVE_WATCH_INTERVAL_SECONDS", "3600"))
+LIVE_WATCH_INTERVAL_SECONDS = int(env("LIVE_WATCH_INTERVAL_SECONDS", "86400"))   # once a day
 LIVE_MAX_SEARCHES_PER_REQUEST = int(env("LIVE_MAX_SEARCHES_PER_REQUEST", "3"))
 
 # --- shopping rules (CLAUDE.md section 14) ---------------------------------
@@ -87,13 +87,21 @@ TOP_N = 3
 PRICE_MARGIN_PERCENT = 10          # price_cap = budget * 1.10
 DEFAULT_CURRENCY = "GEL"
 USD_TO_GEL_DEMO_RATE = float(env("USD_TO_GEL_DEMO_RATE", "2.70"))  # demo only
-WATCH_INTERVAL_SECONDS = int(env("WATCH_INTERVAL_SECONDS", "15"))   # 60 min in production
+# how often an unmatched search is checked again: once a day (CLAUDE.md section 14). The demo
+# panel's "+1 დღე" button shows what the next check would find without waiting.
+WATCH_INTERVAL_SECONDS = int(env("WATCH_INTERVAL_SECONDS", "86400"))
 WATCH_DEFAULT_DAYS = 7
 OFFER_TTL_MINUTES = int(env("OFFER_TTL_MINUTES", "30"))
 HOLD_TIMEOUT_MINUTES = 15
 BIOMETRIC_CONFIRM_ABOVE_MINOR = 50000   # ask for Face ID / PIN above 500 GEL
 DEFAULT_WEIGHTS = {"preference_match": 40, "price": 25, "seller_trust": 20, "delivery": 15}
 DEMO_STARTING_WALLET_MINOR = 20000  # 200.00 GEL, seeded for new demo users
+
+# --- daily research (ყოველდღიური ძიება) ------------------------------------
+DAILY_RESEARCH_DEFAULT_TIME = env("DAILY_RESEARCH_DEFAULT_TIME", "10:00")   # HH:MM, Tbilisi time
+DAILY_RESEARCH_TZ_OFFSET_HOURS = 4          # Georgia is UTC+4 all year (no daylight saving)
+DAILY_RESEARCH_MAX_ACTIVE = int(env("DAILY_RESEARCH_MAX_ACTIVE", "5"))       # per user
+DAILY_RESEARCH_DAYS = int(env("DAILY_RESEARCH_DAYS", "30"))                  # then it stops by itself
 
 
 def ai_available() -> bool:

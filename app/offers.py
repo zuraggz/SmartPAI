@@ -26,8 +26,9 @@ class OfferError(Exception):
 def say(user_id: str, text: str, meta: dict | None = None) -> None:
     """Supervisor chat message (the only voice the user hears)."""
     with db.tx() as c:
-        c.execute("INSERT INTO chat (user_id, role, text, meta, created_at) VALUES (?,?,?,?,?)",
-                  (user_id, "assistant", text, db.dumps(meta) if meta else None, db.now()))
+        c.execute("INSERT INTO chat (user_id, conversation, role, text, meta, created_at) "
+                  "VALUES (?,(SELECT current_conversation FROM users WHERE id=?),?,?,?,?)",
+                  (user_id, user_id, "assistant", text, db.dumps(meta) if meta else None, db.now()))
 
 
 def profile(user_id: str) -> dict:

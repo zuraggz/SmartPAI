@@ -96,7 +96,7 @@ The user never types card details into the app. Cards are entered only on TBC's 
 ### 4.2 Happy path
 1. **Request.** The user types or says what they want. The Supervisor fills in the Request Brief (section 7.1). For clothing, the size and colour are usually must-haves. If a required field is missing or unclear, it asks (Rule 6).
 2. **Show the brief.** The Supervisor sums it up in one line, with an Edit button: *"Looking for: black shirt, size L, new, up to 50₾ (I'll also consider up to 55₾). I'll notify you when I find it."* Searching starts right away. This is safe because nothing is bought without a tap.
-3. **Search** (background job). Search checks whitelisted sites first, then other sites, and returns a Candidate List (7.2). **If nothing matches, it keeps watching:** it searches again every `watch_interval` until `watch_until` (default 7 days). This is the "whenever the AI finds it" part.
+3. **Search** (background job). Search checks whitelisted sites first, then other sites, and returns a Candidate List (7.2). **If nothing matches, it keeps watching:** it searches again **once a day** (`watch_interval`) until `watch_until` (default 7 days). This is the "whenever the AI finds it" part.
 4. **Compare and grade.** The Comparer returns a Graded Ranking (7.3) using the grading system (section 8).
 5. **Prepare checkout for #1.** The Buyer adds exactly that listing, variant and quantity to the cart. It uses guest checkout with the profile's delivery details, goes to the final checkout page and reads the **exact total**, including delivery. **It does not pay.** It returns a Checkout Report (7.4).
 6. **Offer and notification.** The Supervisor calls `create_offer`. The backend saves a **Buy Offer** (7.5) with the item, the verified total and `expires_at`, and sends a push notification (9.2). The offer screen also shows #2 and #3 with their grades. Tapping an alternative sends the Buyer to prepare that item's checkout, which then makes a new offer.
@@ -107,6 +107,17 @@ The user never types card details into the app. Cards are entered only on TBC's 
 11. **Confirm.** The Buyer reports the Order Result (7.7). The user gets a notification with the order number, the amount paid, the delivery estimate and the shop's order link.
 
 **Offers expire.** Carts and prices change, so an offer is valid for `offer_ttl_minutes` (default 30). If the user taps Buy on an expired offer, the Buyer checks the checkout again and the app sends a new offer. It never buys at an old total.
+
+### 4.3 Daily research (optional, per request)
+Watching (step 3) stops once something is found. **Daily research** keeps looking after that, for users who want more options or weren't happy with the ones they got.
+- **Turning it on:** the user switches it on under a search result, and manages it in Profile → ყოველდღიური ძიება (on/off, run time, search now, delete).
+- **When it runs:** once a day at the user's chosen time, default `daily_research_time` (10:00 Tbilisi time).
+- **What it reports:** each run repeats the request with the current whitelist and the same rules (price cap, must-haves, injection checks). It reports only items the user hasn't been shown yet, or a price drop below the lowest price shown.
+- **When nothing is new:** there is no chat message or notification. Profile shows "last check, nothing new".
+- **Buying:** it never buys. A find is a normal Buy Offer that needs a tap (Rule 1).
+- **Limits:** at most `daily_research_max_active` (5) per user. Each one stops by itself after `daily_research_days` (30) and offers to continue. Cancelling the request turns it off.
+
+**Demo:** watching and daily research both wait a day. The demo panel's **"+1 დღე"** button runs those checks immediately to show what the next day would bring, under the same rules.
 
 ---
 
@@ -476,8 +487,11 @@ max_candidates: 10
 top_n: 3                    # 3-5
 price_margin: 0.10          # price_cap = budget × 1.10
 default_currency: GEL       # USD/EUR only if TBC has enabled them for the merchant
-watch_interval_minutes: 60
+watch_interval_minutes: 1440   # once a day; the demo panel's "+1 დღე" runs the check now
 watch_default_days: 7
+daily_research_time: "10:00"   # Tbilisi time (UTC+4); each user can set their own (section 4.3)
+daily_research_max_active: 5   # per user
+daily_research_days: 30        # then it stops and offers to continue
 offer_ttl_minutes: 30
 biometric_confirm_above_minor: 50000   # ask for Face ID / PIN on taps above 500₾; 0 = always, null = never
 default_weights: {preference_match: 40, price: 25, seller_trust: 20, delivery: 15}
@@ -491,7 +505,7 @@ default_weights: {preference_match: 40, price: 25, seller_trust: 20, delivery: 1
 - **The Supervisor is the main agent session**, run by the backend for each user request. Search, Comparer and Buyer are **SDK subagents** defined in `agents`. Each one's `prompt` is its role section plus sections 5 and 13; the Comparer also gets section 8.
 - SDK subagents report only to their caller, which matches the "Supervisor is the only link" rule.
 - Default model: `claude-opus-5-5` for every agent.
-- Watching runs as a scheduled background job (queue plus scheduler) that resumes the Supervisor for the request.
+- Watching and daily research run as scheduled background jobs (queue plus scheduler) that resume the Supervisor for the request. A scheduled run is claimed (its next run time moved on) before it's queued, so it never runs twice, and runs missed while the server was down happen once.
 
 **Tools per agent (least privilege)**
 | Agent | Tools |

@@ -100,17 +100,59 @@ class ProfileApi(unittest.TestCase):
         self.assertEqual(state["whitelist"], data["whitelist"])
 
 
-    def test_new_chat_clears_only_messages(self):
+    def test_new_chat_moves_old_chat_to_history(self):
         token = self.login()
         _, before = self.call("/api/state", token=token)
         self.assertGreater(len(before["chat"]), 0)          # the greeting
-        status, data = self.call("/api/chat/clear", {}, token)
-        self.assertEqual((status, data["deleted"]), (200, len(before["chat"])))
+        self.call("/api/chat", {"text": "black shirt, size L, max 50₾"}, token)
+        _, mid = self.call("/api/state", token=token)
+        status, data = self.call("/api/chat/new", {}, token)
+        self.assertEqual((status, data["archived"]), (200, True))
         _, after = self.call("/api/state", token=token)
-        self.assertEqual(after["chat"], [])
-        self.assertEqual(after["wallet"]["available_minor"], before["wallet"]["available_minor"])
-        self.assertEqual(after["whitelist"], before["whitelist"])
-        self.assertEqual(self.call("/api/chat/clear", {})[0], 401)   # needs sign-in
+        self.assertEqual(after["chat"], [])                  # the screen starts empty
+        self.assertEqual(after["wallet"]["available_minor"], mid["wallet"]["available_minor"])
+        self.assertEqual(after["whitelist"], mid["whitelist"])
+        self.assertEqual(len(after["offers"]), len(mid["offers"]))
+
+        # the old chat is in history, whole, with its title and offer cards
+        _, hist = self.call("/api/chats", token=token)
+        old = [c for c in hist["chats"] if not c["current"]]
+        self.assertEqual(len(old), 1)
+        self.assertEqual(old[0]["title"], "black shirt, size L, max 50₾")
+        _, conv = self.call(f"/api/chats/{old[0]['id']}", token=token)
+        self.assertEqual([m["text"] for m in conv["messages"]], [m["text"] for m in mid["chat"]])
+        self.assertTrue(conv["offers"])                      # the offer card can still be opened
+        self.assertFalse(conv["current"])
+
+        # new messages land in the new chat only
+        self.call("/api/chat", {"text": "hello"}, token)
+        _, now = self.call("/api/state", token=token)
+        self.assertEqual(now["chat"][0]["text"], "hello")
+        _, conv_again = self.call(f"/api/chats/{old[0]['id']}", token=token)
+        self.assertEqual(len(conv_again["messages"]), len(conv["messages"]))
+
+    def test_new_chat_twice_saves_no_empty_chat(self):
+        token = self.login()
+        self.assertTrue(self.call("/api/chat/new", {}, token)[1]["archived"])   # greeting chat archived
+        self.assertFalse(self.call("/api/chat/new", {}, token)[1]["archived"])  # empty: nothing to save
+        _, hist = self.call("/api/chats", token=token)
+        self.assertEqual(len(hist["chats"]), 1)
+
+    def test_history_is_private_and_needs_sign_in(self):
+        a, b = self.login("a@example.com"), self.login("b@example.com")
+        self.call("/api/chat", {"text": "secret-from-a"}, a)
+        self.call("/api/chat/new", {}, a)
+        _, hist = self.call("/api/chats", token=a)
+        old = next(c for c in hist["chats"] if not c["current"])
+        # chat numbers are per user: b asking for the same number only ever gets b's own messages
+        status, conv = self.call(f"/api/chats/{old['id']}", token=b)
+        texts = [m["text"] for m in conv.get("messages", [])]
+        self.assertNotIn("secret-from-a", texts)
+        _, b_hist = self.call("/api/chats", token=b)
+        self.assertNotIn("secret-from-a", [c["title"] for c in b_hist["chats"]])
+        self.assertEqual(self.call("/api/chats")[0], 401)
+        self.assertEqual(self.call("/api/chat/new", {})[0], 401)
+        self.assertEqual(self.call("/api/chats/999", token=a)[0], 404)
 
 
 if __name__ == "__main__":
