@@ -341,14 +341,16 @@ main { flex: 1; min-height: 0; position: relative; }
 .bis-step.ok::before { content: "● "; color: var(--ok); } .bis-step.bad::before { content: "● "; color: var(--bad); }
 
 /* bank payment page */
-.mockbank { display: flex; justify-content: center; padding: 48px 16px; }
-.mb-card { width: 390px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 20px;
+.mockbank { display: flex; justify-content: center; align-items: flex-start; padding: 48px 16px; }
+.mb-card { width: 100%; max-width: 390px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 20px;
   padding: 24px; display: flex; flex-direction: column; gap: 12px; }
 .mb-ribbon { background: var(--warn-soft); color: var(--warn); font-weight: 700; text-align: center; padding: 10px;
   border-radius: var(--r-md); font-size: 13px; }
 .mb-note { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.5; }
-.mb-card label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); gap: 5px; flex: 1; }
-.mb-card input { height: 44px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--surface-2);
+.mb-card label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); gap: 5px; flex: 1; min-width: 0; }
+.mb-card .row { gap: 12px; }
+.mb-card > label { flex: none; }
+.mb-card input { width: 100%; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--surface-2);
   font-family: var(--f-mono); font-size: 14px; }
 .mb-card h2 { margin: 6px 0 0; font-size: 18px; }
 

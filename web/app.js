@@ -627,7 +627,7 @@ function profileMenu() {
         el("div", { class: "tiny muted row" }, icon("pin", "ic xs"), u.city))),
     el("div", { class: "card menu" },
       row("finance", "wallet", "ფინანსები",
-        w.mode === "wallet" ? `ბალანსი ${fmt(w.available_minor)} · მოძრაობა` : "ბარათი · მოძრაობა"),
+        w.mode === "wallet" ? `ბალანსი ${fmt(w.available_minor)} · ტრანზაქციები` : "ბარათი · ტრანზაქციები"),
       row("shops", "store", "სანდო მაღაზიები",
         n ? `${n} მაღაზია · AI აქ ეძებს პირველად` : "დაამატეთ მაღაზია ბმულით"),
       row("daily", "repeat", "ყოველდღიური ძიება", dailyMenuText()),
@@ -761,7 +761,7 @@ function financeView() {
         `${fmt(w.held_minor)} დაჯავშნილია`) : null,
       el("div", { class: "topup-row" }, [20, 50, 100].map((a) =>
         el("button", { onclick: () => topUp(a) }, icon("plus", "ic xs"), a + "₾")))));
-    out.push(el("div", { class: "section-title" }, icon("clock", "ic sm"), "მოძრაობა"));
+    out.push(el("div", { class: "section-title" }, icon("clock", "ic sm"), "ტრანზაქციები"));
     const led = el("div", { class: "card" });
     for (const e of S.ledger) {
       const [ic, label, tone] = KIND[e.kind] || ["tag", e.kind, "out"];
@@ -771,7 +771,7 @@ function financeView() {
         el("div", { class: "a " + (e.amount_minor > 0 ? "pos" : "neg") },
           (e.amount_minor > 0 ? "+" : "−") + fmt(Math.abs(e.amount_minor)))));
     }
-    if (!S.ledger.length) led.append(el("div", { class: "muted tiny" }, "ჯერ მოძრაობა არ არის"));
+    if (!S.ledger.length) led.append(el("div", { class: "muted tiny" }, "ჯერ ტრანზაქციები არ არის"));
     out.push(led);
   } else {
     out.push(el("div", { class: "card balance-card" },
