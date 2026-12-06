@@ -49,6 +49,12 @@ TBC_ECOM_CLIENT_SECRET = env("TBC_ECOM_CLIENT_SECRET")
 TBC_BIS_CLIENT_ID = env("TBC_BIS_CLIENT_ID")
 TBC_BIS_CLIENT_SECRET = env("TBC_BIS_CLIENT_SECRET")
 TBC_BIS_DEBIT_ACCOUNT = env("TBC_BIS_DEBIT_ACCOUNT", "GE29TB7777777777777777")
+# Real-web items get a simulated checkout (no real order). In mock/sandbox mode the app still pays a
+# stand-in for that shop with a TBC BIS transfer, so a demo shows a real bank API call after Buy.
+# The BIS sandbox only accepts its own test accounts, hence TBC's second sandbox account by default.
+# Never used in production: that would send real company money to the stand-in account.
+SIM_SHOP_PAYOUT = env("SIM_SHOP_PAYOUT", "bis").lower()            # bis | off
+SIM_SHOP_PAYOUT_IBAN = env("SIM_SHOP_PAYOUT_IBAN", "GE29TB9999999999999999")
 SHOP_CARD_VAULT_REF = env("SHOP_CARD_VAULT_REF", "mock-vault/company-card")
 
 HOST = env("HOST", "127.0.0.1")

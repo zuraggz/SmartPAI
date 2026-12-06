@@ -75,6 +75,39 @@ class HappyPath(Base):
         self.assertEqual(self.wallet()["available_minor"], 20000 - 4900)
 
 
+class Alternatives(Base):
+    def test_pick_alternative_then_buy(self):
+        self.ask("black shirt, size L, max 50₾")
+        first = self.open_offer()
+        alt = next(r for r in db.loads(first["ranking"])["ranking"] if r["id"] != db.loads(first["candidate"])["id"])
+        res = supervisor.choose_alternative(self.uid, first["request_id"], alt["id"])
+        new = db.query_one("SELECT * FROM offers WHERE id=?", (res["offer_id"],))
+        self.assertEqual(db.loads(new["candidate"])["id"], alt["id"])
+        self.assertEqual(db.query_one("SELECT status FROM offers WHERE id=?", (first["id"],))["status"], "cancelled")
+        self.assertEqual(self.wallet()["available_minor"], 20000)           # opening an option is not a purchase
+        self.assertEqual(offers.tap_buy(self.uid, new["id"])["status"], "ordered")
+
+    def test_alternative_after_order_is_a_separate_purchase(self):
+        self.ask("black shirt, size L, max 50₾")
+        first = self.open_offer()
+        offers.tap_buy(self.uid, first["id"])
+        alt = next(r for r in db.loads(first["ranking"])["ranking"] if r["id"] != db.loads(first["candidate"])["id"])
+        res = supervisor.choose_alternative(self.uid, first["request_id"], alt["id"])
+        new = db.query_one("SELECT * FROM offers WHERE id=?", (res["offer_id"],))
+        self.assertEqual(new["status"], "open")
+        self.assertEqual(db.query_one("SELECT status FROM offers WHERE id=?", (first["id"],))["status"], "ordered")
+        self.assertEqual(self.wallet()["available_minor"], 20000 - 4700)    # no second charge without a tap
+
+    def test_no_switch_while_paying(self):
+        self.ask("black shirt, size L, max 50₾")
+        first = self.open_offer()
+        with db.tx() as c:
+            c.execute("UPDATE offers SET status='approved' WHERE id=?", (first["id"],))
+        alt = db.loads(first["ranking"])["ranking"][-1]
+        with self.assertRaises(offers.OfferError):
+            supervisor.choose_alternative(self.uid, first["request_id"], alt["id"])
+
+
 class Rules(Base):
     def test_no_tap_no_charge_and_gate_denies(self):
         self.ask("black shirt size L up to 50₾")

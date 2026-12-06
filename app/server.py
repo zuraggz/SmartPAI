@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 from . import ai, bis_check, config, db, offers, payments, shops, supervisor, tbc
 from . import brief as briefs
 from .money import fmt, to_minor
+from .agents import buyer
 
 log = logging.getLogger("server")
 WEB = config.ROOT / "web"
@@ -89,7 +90,8 @@ def state(user: dict) -> dict:
                  "address": user["address"], "city": user["city"]},
         "mode": {"tbc": config.TBC_MODE, "payment": config.USER_PAYMENT_MODE, "ai": ai.available(),
                  "search": config.SEARCH_MODE, "mock_bank": isinstance(tbc.tpay(), tbc.MockTpay),
-                 "bis_keys": bool(config.TBC_BIS_CLIENT_ID and config.TBC_BIS_CLIENT_SECRET)},
+                 "bis_keys": bool(config.TBC_BIS_CLIENT_ID and config.TBC_BIS_CLIENT_SECRET),
+                 "sim_payout": buyer.sim_payout_enabled()},
         "ai": ai.status(),
         "wallet": pay.summary(uid),
         "chat": [{**m, "meta": db.loads(m["meta"])} for m in db.query(
@@ -273,6 +275,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "domain": domain, "whitelist": domains})
         if method == "GET" and path == "/api/state":
             return self._json(200, state(self._user()))
+        if method == "POST" and path == "/api/chat/clear":
+            # "New chat": removes this user's messages only. Offers, orders, wallet and searches stay.
+            user = self._user()
+            with db.tx() as c:
+                n = c.execute("DELETE FROM chat WHERE user_id=?", (user["id"],)).rowcount
+            return self._json(200, {"ok": True, "deleted": n})
         if method == "POST" and path == "/api/chat":
             user = self._user()
             supervisor.handle_message(user["id"], str(self._body().get("text", "")))

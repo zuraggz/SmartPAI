@@ -201,8 +201,9 @@ def place_order(cart_id: str, payment: dict) -> dict:
         if cart.get("simulated"):
             snap = cart["snapshot"]
             number = "SIM-" + uuid.uuid4().hex[:6].upper()
-            _orders[number] = {"status": "confirmed", "totals": totals, "cart": cart}
-            return {"order_number": number, "status": "confirmed", "order_url": snap["url"],
+            status = "awaiting_payment" if payment.get("type") == "bank_transfer_pending" else "confirmed"
+            _orders[number] = {"status": status, "totals": totals, "cart": cart}
+            return {"order_number": number, "status": status, "order_url": snap["url"],
                     "delivery_estimate": snap["delivery"], **totals}
         item = _listings[cart["listing_id"]]
         item["sizes"][cart["size"]] -= cart["quantity"]

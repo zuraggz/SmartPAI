@@ -267,8 +267,9 @@ class BisClient:
                  "debitAccount": {"accountNumber": debit_iban, "accountCurrencyCode": "GEL"},
                  "creditAccount": {"accountNumber": credit_iban, "accountCurrencyCode": "GEL"},
                  "amount": {"amount": float(api_amount(amount_minor)), "currency": "GEL"},
-                 "description": description[:140], "beneficiaryName": beneficiary_name,
-                 "beneficiaryTaxCode": beneficiary_tax_code}
+                 "description": description[:140], "beneficiaryName": beneficiary_name}
+        if beneficiary_tax_code:      # optional; TBC's documented within-bank example leaves it out
+            order["beneficiaryTaxCode"] = beneficiary_tax_code
         if additional_description:
             order["additionalDescription"] = additional_description[:210]
         try:

@@ -129,7 +129,55 @@ class LiveFlow(unittest.TestCase):
         self.assertEqual(res["status"], "ordered", res)
         self.assertTrue(res["order_number"].startswith("SIM-"))
         self.assertEqual(payments.WalletPayments().summary(self.uid)["available_minor"], 20000 - 5000)
-        self.assertEqual(db.query_one("SELECT shop_payment_ref FROM orders")["shop_payment_ref"], "simulated")
+        # the stand-in shop is paid by a TBC BIS transfer (mock BIS here), keyed by the offer id
+        ref = db.query_one("SELECT shop_payment_ref FROM orders")["shop_payment_ref"]
+        self.assertTrue(ref.startswith("bis:"), ref)
+        t = tbc.bis().transfers[int(ref[4:])]
+        self.assertEqual((t["external_id"], t["amount_minor"], t["credit_iban"]),
+                         (offer["id"], 5000, config.SIM_SHOP_PAYOUT_IBAN))
+
+    def test_live_payout_off_stays_simulated(self):
+        config.SIM_SHOP_PAYOUT = "off"
+        try:
+            supervisor.handle_message(self.uid, "black shirt size L up to 50₾")
+            offer = db.query_one("SELECT * FROM offers WHERE status='open'")
+            self.assertEqual(offers.tap_buy(self.uid, offer["id"])["status"], "ordered")
+            self.assertEqual(db.query_one("SELECT shop_payment_ref FROM orders")["shop_payment_ref"], "simulated")
+            self.assertEqual(tbc.bis().transfers, {})
+        finally:
+            config.SIM_SHOP_PAYOUT = "bis"
+
+    def test_live_payout_never_in_production(self):
+        saved = config.TBC_MODE
+        config.TBC_MODE = "production"
+        try:
+            from app.agents import buyer
+            self.assertFalse(buyer.sim_payout_enabled())
+        finally:
+            config.TBC_MODE = saved
+
+    def test_live_payout_pending_then_finished(self):
+        tbc.bis().initial_status = "In progress"
+        supervisor.handle_message(self.uid, "black shirt size L up to 50₾")
+        offer = db.query_one("SELECT * FROM offers WHERE status='open'")
+        offers.tap_buy(self.uid, offer["id"])
+        order = db.query_one("SELECT * FROM orders")
+        self.assertEqual(order["status"], "awaiting_transfer")
+        w = payments.WalletPayments().summary(self.uid)
+        self.assertEqual((w["available_minor"], w["held_minor"]), (15000, 5000))   # held, not yet charged
+        tbc.bis().transfers[int(order["shop_payment_ref"][4:])]["status"] = "Finished"
+        self.assertEqual(offers.poll_transfers(), 1)
+        self.assertEqual(db.query_one("SELECT status FROM orders")["status"], "confirmed")
+        self.assertEqual(payments.WalletPayments().summary(self.uid)["held_minor"], 0)
+
+    def test_live_payout_failed_releases_hold(self):
+        tbc.bis().initial_status = "Failed"
+        supervisor.handle_message(self.uid, "black shirt size L up to 50₾")
+        offer = db.query_one("SELECT * FROM offers WHERE status='open'")
+        res = offers.tap_buy(self.uid, offer["id"])
+        self.assertNotEqual(res["status"], "ordered", res)
+        w = payments.WalletPayments().summary(self.uid)
+        self.assertEqual((w["available_minor"], w["held_minor"]), (20000, 0))      # nothing taken
 
     def test_live_watch_stops_after_max_searches(self):
         live_search.extract = lambda notes, brief: {"candidates": [], "notes": []}
@@ -169,12 +217,12 @@ class ClaudeComparer(unittest.TestCase):
     def test_explanations_replaced_but_scores_kept(self):
         g = self.graded
         scores = [r["score"] for r in g["ranking"]]
-        answer = {"items": [{"id": r["id"], "pros": ["P " + r["id"]], "cons": []} for r in g["ranking"]],
+        answer = {"items": [{"id": r["id"], "pros": [f"P{r['rank']}"], "cons": []} for r in g["ranking"]],
                   "head_to_head": [{"a": h["a"], "b": h["b"], "a_better": "x", "b_better": "y", "verdict": "v"}
                                    for h in g["head_to_head"]], "why_first": "because"}
         ai.call = lambda *a, **k: (text_response(answer), [])
         self.assertTrue(comparer.explain_ai(self.brief, g))
-        self.assertEqual(g["ranking"][0]["pros"], ["P " + g["ranking"][0]["id"]])
+        self.assertEqual(g["ranking"][0]["pros"], ["P1"])
         self.assertEqual([r["score"] for r in g["ranking"]], scores)
         comparer.validate(g)
 

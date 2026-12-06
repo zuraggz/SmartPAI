@@ -143,6 +143,26 @@ function boot() {
 // phone frame and hide its top bar. CSS overflow: clip prevents that; this resets it on older browsers.
 window.addEventListener("load", () => { const p = $("#phone"); if (p) p.scrollTop = 0; });
 
+// ---------------------------------------------------------------- ახალი ჩატი
+// First tap asks "გასუფთავება?", a second tap within 3 s clears. Only messages go; offers, orders and
+// the wallet stay.
+$("#new-chat").addEventListener("click", async () => {
+  const btn = $("#new-chat");
+  if (!btn.classList.contains("armed")) {
+    btn.classList.add("armed"); btn.querySelector("span").textContent = "გავასუფთავო?";
+    clearTimeout(btn._t);
+    btn._t = setTimeout(() => { btn.classList.remove("armed"); btn.querySelector("span").textContent = "ახალი ჩატი"; }, 3000);
+    return;
+  }
+  clearTimeout(btn._t); btn.classList.remove("armed"); btn.querySelector("span").textContent = "ახალი ჩატი";
+  try {
+    await api("POST", "/api/chat/clear");
+    if (S) S.chat = [];
+    lastHash = ""; renderChat(); refresh();
+    $("#chat-input").focus();
+  } catch (e) { toast(e.message); }
+});
+
 // ---------------------------------------------------------------- ტაბები
 const TITLES = { chat: "ასისტენტი", offers: "შეთავაზებები", profile: "პროფილი", orders: "შეკვეთები" };
 // SMARTP + glowing "AI": the brand puts the AI part first.
@@ -152,6 +172,7 @@ function showTab(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $("#tab-title").replaceChildren(name === "chat" ? brand() : TITLES[name]);
+  $("#new-chat").classList.toggle("hidden", name !== "chat");
   history.replaceState(null, "", "#" + name);
   if (name === "chat") scrollChat();
 }
@@ -230,6 +251,11 @@ function renderChat() {
     c.append(bubble);
   }
   const searching = S.requests.some((r) => r.status === "searching");
+  if (!S.chat.length && !waiting && !searching)
+    c.append(el("div", { class: "chat-empty" },
+      el("div", { class: "ce-logo" }, icon("spark")),
+      el("div", { class: "ce-title" }, "ახალი ჩატი"),
+      el("div", { class: "tiny muted" }, "დაწერეთ, რა გსურთ — მაგ.: მინდა შარვალი, ზომა 32, 100 ლარამდე")));
   if (waiting || searching) c.append(el("div", { class: "typing" }, el("span"), el("span"), el("span")));
   if (atBottom || waiting) scrollChat();
 }
@@ -360,7 +386,7 @@ function renderSheet() {
   body.replaceChildren(...clean([
     el("div", { class: "grip" }),
     productArt(o.item.product_type, o.item.variant.color, "lg", state, o.item.image_url),
-    el("div", { class: "between", style: "margin-top:12px" },
+    el("div", { class: "between" },
       el("h3", { style: "margin:0;font-size:17px;font-weight:600" }, o.item.title),
       el("span", { class: gradeClass(o.grade) }, o.grade)),
     el("div", { class: "chipline" },
@@ -381,31 +407,49 @@ function renderSheet() {
         el("span", { class: "row" }, icon("wallet", "ic xs"), o.payment_method_label)),
       el("span", { class: "total" }, fmt(o.amount_minor))),
     o.simulated ? el("div", { class: "meta live", style: "display:flex" }, icon("globe", "ic xs"),
-      "რეალური მაღაზია, სიმულირებული შეკვეთა") : null,
+      "რეალური მაღაზია, სიმულირებული შეკვეთა" +
+      (S.mode.sim_payout ? " · მაღაზიას ვუხდით TBC BIS სატესტო გადარიცხვით" : "")) : null,
     live ? el("button", { class: "primary buy big", onclick: () => buy(o.offer_id) },
             icon("bag", "ic sm"), state === "pending" ? "მიმდინარეობს…" : `ყიდვა ${fmt(o.amount_minor)}`)
          : el("div", { class: "between", style: "justify-content:center;padding:10px" },
              statusChip(OFFER_STATUS, o.status, o.expired)),
-    live ? el("div", { class: "row tiny muted", style: "justify-content:center;margin-top:8px" },
+    live ? el("div", { class: "row tiny muted", style: "justify-content:center" },
             icon("clock", "ic xs"), el("span", { id: "offer-timer", class: "mono" }, timerText(o))) : null,
-    o.expired ? el("button", { class: "secondary", style: "width:100%;margin-top:9px", onclick: () => buy(o.offer_id) },
+    o.expired ? el("button", { class: "secondary", style: "width:100%", onclick: () => buy(o.offer_id) },
       icon("undo", "ic sm"), "ფასის შემოწმება") : null,
-    o.why_first ? el("div", {}, el("div", { class: "section-title" }, icon("spark", "ic sm"), "რატომ ეს"),
-      el("div", { class: "tiny", style: "color:#c3cada;line-height:1.55" }, o.why_first)) : null,
     o.alternatives.length ? el("div", { class: "section-title" }, icon("search", "ic sm"), "სხვა ვარიანტები") : null,
-    o.alternatives.map((a) => el("div", { class: "card order-card" },
-      productArt(a.product_type, a.color, "sm", "", a.image_url),
-      el("div", { style: "flex:1;min-width:0" },
-        el("div", { style: "font-size:13px" }, a.title),
-        el("div", { class: "row tiny muted" }, el("span", { class: "mono" }, fmt(a.price_minor)), "·", a.site,
-          a.within_budget ? null : el("span", { class: "meta", style: "padding:1px 6px" }, "+10%"))),
-      el("span", { class: gradeClass(a.grade) }, a.grade),
-      (live || o.expired || ["expired", "cancelled", "failed"].includes(o.status))
-        ? el("button", { class: "iconbtn", "aria-label": "არჩევა", onclick: () => choose(o.request_id, a.id) },
-            icon("check", "ic sm")) : null)),
+    o.alternatives.map((a) => {
+      // mid-payment (approved / paid) is the only time another option can't be opened
+      const pickable = (live || o.expired || ["expired", "cancelled", "failed", "ordered"].includes(o.status));
+      return el(pickable ? "button" : "div", {
+          class: "card order-card alt" + (pickable ? " pickable" : ""),
+          "aria-label": pickable ? `${a.title} — დეტალები და ყიდვა` : null,
+          onclick: pickable ? (e) => openAlternative(e.currentTarget, o.request_id, a.id) : null },
+        productArt(a.product_type, a.color, "sm", "", a.image_url),
+        el("div", { style: "flex:1;min-width:0;text-align:left" },
+          el("div", { style: "font-size:13px" }, a.title),
+          el("div", { class: "row tiny muted" }, el("span", { class: "mono" }, fmt(a.price_minor)), "·", a.site,
+            a.within_budget ? null : el("span", { class: "meta", style: "padding:1px 6px" }, "+10%"))),
+        el("span", { class: gradeClass(a.grade) }, a.grade),
+        pickable ? icon("chev", "ic sm chev") : null);
+    }),
     o.rejected.length ? el("div", { class: "section-title" }, icon("x", "ic sm"), "გამოირიცხა") : null,
     o.rejected.slice(0, 4).map((r) => el("div", { class: "row tiny muted", style: "margin-bottom:5px" },
       icon("x", "ic xs"), `${r.title}: ${r.reason}`))]));
+}
+
+// Tapping another option: the Buyer prepares that item's checkout (exact total), which becomes a new
+// offer; its page opens with its own Buy button. The previous option stays in "სხვა ვარიანტები".
+async function openAlternative(card, requestId, candidateId) {
+  if (card.classList.contains("loading")) return;
+  card.classList.add("loading");
+  const sub = card.querySelector(".row.tiny");
+  if (sub) sub.replaceChildren("ვამზადებ ზუსტ ფასს…");
+  try {
+    const r = await api("POST", `/api/requests/${requestId}/choose`, { candidate_id: candidateId });
+    await refresh(); openOffer(r.offer_id);
+    $("#sheet-body").scrollTop = 0;
+  } catch (e) { toast(e.message); card.classList.remove("loading"); renderSheet(); }
 }
 
 async function choose(requestId, candidateId) {
@@ -587,13 +631,14 @@ const ACCOUNT_FIELDS = [
 function accountView() {
   const u = S.user, out = [subHeader("ექაუნთი", "user")];
   if (!editingAccount) {
-    out.push(el("div", { class: "card" }, ACCOUNT_FIELDS.map(([k, ic, label]) => el("div", { class: "acc-row" },
+    out.push(el("div", { class: "card acc-card" }, ACCOUNT_FIELDS.map(([k, ic, label]) => el("div", { class: "acc-row" },
       el("div", { class: "ir" }, icon(ic, "ic sm")),
       el("div", {}, el("div", { class: "tiny muted" }, label), el("div", { class: "acc-val" }, u[k] || "—"))))));
-    out.push(el("button", { class: "primary big", onclick: () => { editingAccount = true; renderProfile(true); } },
-      "შეცვლა"));
+    out.push(el("div", { class: "acc-actions" },
+      el("button", { class: "primary acc-edit", onclick: () => { editingAccount = true; renderProfile(true); } },
+        "შეცვლა")));
   } else {
-    const form = el("form", { class: "card acc-form", onsubmit: (e) => { e.preventDefault(); saveAccount(form); } },
+    const form = el("form", { class: "card acc-card acc-form", onsubmit: (e) => { e.preventDefault(); saveAccount(form); } },
       ACCOUNT_FIELDS.map(([k, ic, label, type]) => el("label", {},
         el("span", { class: "tiny muted row" }, icon(ic, "ic xs"), label),
         el("input", { name: k, type, value: u[k] || "", maxlength: k === "address" ? "120" : "254",
@@ -645,6 +690,11 @@ function renderOrders() {
             el("span", { class: "meta" }, icon("store", "ic xs"), o.shop_domain),
             el("span", { class: "meta" }, icon("truck", "ic xs"), o.delivery_estimate),
             el("span", { class: "meta" }, icon("tag", "ic xs"), o.size || "—")),
+          (o.shop_payment_ref || "").startsWith("bis:")
+            ? el("span", { class: "meta tbc", title: "მაღაზიას გადაეხადა TBC Business Integration Services-ით" },
+                icon("card", "ic xs"),
+                `TBC BIS${S.mode.tbc === "sandbox" ? " sandbox" : S.mode.tbc === "mock" ? " (mock)" : ""} · გადარიცხვა #${o.shop_payment_ref.slice(4)}`)
+            : null,
           el("div", { class: "between" },
             el("span", { class: "total", style: "font-size:17px" }, fmt(o.total_minor)),
             el("span", { class: "meta" },

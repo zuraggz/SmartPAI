@@ -58,6 +58,23 @@ NICE_KA = {"cotton": "ბამბა", "linen": "სელი", "leather": "ტ
 CONDITION_KA = {"new": "ახალი", "used": "მეორადი"}
 
 
+
+def _canonical(value: str, table: dict[str, list[str]]) -> str:
+    """Map a free-text value ("შავი", "Black", "navy blue") onto the table's canonical key.
+
+    Claude is asked for canonical English values but sometimes echoes the user's Georgian word.
+    The longest matching synonym wins, so "მუქი ლურჯი" is navy, not blue. Unknown values pass through.
+    """
+    v = " " + value.strip().lower() + " "
+    if value.strip().lower() in table:
+        return value.strip().lower()
+    best = None
+    for canonical, words in table.items():
+        for w in words:
+            if w.strip() and w.strip() in v and (best is None or len(w) > len(best[1])):
+                best = (canonical, w)
+    return best[0] if best else value.strip().lower()
+
 def ka_product(value: str) -> str:
     return PRODUCT_KA.get(value, value)
 
@@ -216,10 +233,12 @@ def parse_ai(text: str, pending: dict | None) -> dict:
     for key in ("color", "size", "currency", "condition"):
         if data[key]:
             out[key] = data[key].upper() if key in ("size", "currency") else data[key].lower()
+    if out.get("color"):
+        out["color"] = _canonical(out["color"], COLORS)
     if data["budget"]:
         out["budget"] = str(data["budget"])
     if data["nice_to_have"]:
-        out["nice_to_have"] = [s.lower() for s in data["nice_to_have"]]
+        out["nice_to_have"] = list(dict.fromkeys(_canonical(s, NICE_KEYWORDS) for s in data["nice_to_have"]))
     if data["exclude"]:
         out["exclude"] = [s.lower() for s in data["exclude"]]
     if data["quantity"]:

@@ -100,5 +100,18 @@ class ProfileApi(unittest.TestCase):
         self.assertEqual(state["whitelist"], data["whitelist"])
 
 
+    def test_new_chat_clears_only_messages(self):
+        token = self.login()
+        _, before = self.call("/api/state", token=token)
+        self.assertGreater(len(before["chat"]), 0)          # the greeting
+        status, data = self.call("/api/chat/clear", {}, token)
+        self.assertEqual((status, data["deleted"]), (200, len(before["chat"])))
+        _, after = self.call("/api/state", token=token)
+        self.assertEqual(after["chat"], [])
+        self.assertEqual(after["wallet"]["available_minor"], before["wallet"]["available_minor"])
+        self.assertEqual(after["whitelist"], before["whitelist"])
+        self.assertEqual(self.call("/api/chat/clear", {})[0], 401)   # needs sign-in
+
+
 if __name__ == "__main__":
     unittest.main()

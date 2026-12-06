@@ -374,3 +374,48 @@ main { flex: 1; min-height: 0; position: relative; }
 .acc-form input { padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
   color: var(--ink); font-size: 14px; outline: none; }
 .acc-form input:focus { border-color: rgba(139,108,255,.7); box-shadow: 0 0 0 4px rgba(139,108,255,.13); }
+
+/* ---------------------------------------------------------------- account spacing */
+.acc-card { margin-top: 14px; padding: 8px 16px; }
+.acc-card .acc-row { padding: 14px 0; gap: 14px; }
+.acc-card.acc-form { padding: 16px; gap: 14px; }
+.acc-actions { display: flex; justify-content: center; margin-top: 18px; }
+.acc-edit { padding: 11px 34px; font-size: 14.5px; border-radius: 13px; }
+
+/* ---------------------------------------------------------------- button hover: soft shadow + a little transparency */
+button { transition: opacity .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease,
+  color .18s ease, transform .12s ease; }
+button:not(:disabled):hover { opacity: .88; box-shadow: 0 6px 18px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.04); }
+.primary:not(:disabled):hover { box-shadow: 0 6px 20px rgba(139,108,255,.35), 0 2px 8px rgba(0,0,0,.3); }
+.tabbar button:not(:disabled):hover, .menu-row:not(:disabled):hover { box-shadow: none; }
+.menu-row:not(:disabled):hover { opacity: .8; }
+.primary, .secondary, .chip, .ctl button, .icon-btn, .topup-row button, .tabbar button, .back, .seg button {
+  transition: opacity .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease,
+  color .18s ease, transform .12s ease; }
+.meta.tbc { color: var(--neon); border-color: rgba(43,255,163,.25); background: rgba(43,255,163,.07); align-self: flex-start; }
+
+/* ---------------------------------------------------------------- top bar: new chat */
+.tb-right { display: flex; align-items: center; gap: 8px; }
+.pill.newchat { font-family: var(--f-body); font-weight: 600; font-size: 12px; padding: 7px 11px; white-space: nowrap; flex: none; }
+.topbar .tb-left { min-width: 0; }
+.pill { white-space: nowrap; }
+.pill.newchat.armed { border-color: rgba(255,79,99,.55); color: #ffb3bd; background: rgba(255,79,99,.10); }
+.chat-empty { margin: auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 30px 24px; max-width: 290px; }
+.chat-empty .ce-logo { width: 54px; height: 54px; border-radius: 18px; background: var(--grad); display: grid; place-items: center;
+  box-shadow: 0 0 28px rgba(139,108,255,.35); }
+.chat-empty .ce-logo .ic { width: 26px; height: 26px; stroke: #0a0b12; }
+.chat-empty .ce-title { font-weight: 700; font-size: 16px; }
+
+/* ---------------------------------------------------------------- offer sheet: more space between parts */
+.sheet-body { display: flex; flex-direction: column; gap: 16px; }
+.sheet-body > .grip { margin-bottom: -4px; }
+.sheet-body .chipline { margin-top: -6px; }
+.sheet-body .section-title { margin: 8px 0 -6px; }
+.sheet-body .pros { gap: 8px; }
+.sheet-body .card { margin: 0; }
+.sheet-body .alt { width: 100%; color: var(--ink); font: inherit; text-align: left; }
+.sheet-body .alt.pickable { cursor: pointer; }
+.sheet-body .alt.pickable:hover { border-color: rgba(139,108,255,.45); }
+.sheet-body .alt.loading { opacity: .6; pointer-events: none; }
+.sheet-body .alt .chev { color: var(--muted); flex: none; }

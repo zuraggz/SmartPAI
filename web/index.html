@@ -44,6 +44,7 @@
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.8" width="11" height="18.4" rx="2.6"/><path d="M10.5 17.6h3"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1.8 1.8 0 0 0 1.8 1.6h5.6a1.8 1.8 0 0 0 1.8-1.6L17.5 7"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4.2L19.4 8.8a2.1 2.1 0 0 0 0-3L18.2 4.6a2.1 2.1 0 0 0-3 0L4 15.8V20Z"/><path d="m13.6 6.2 4.2 4.2"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
 </defs></svg>
 
@@ -75,7 +76,10 @@
       <header class="topbar">
         <div class="tb-left"><div class="title mt" id="tab-title"><span class="brand">SMARTP<b class="ai">AI</b></span></div>
           <div class="tiny muted" id="mode-line"></div></div>
-        <button class="pill" id="wallet-pill" data-tab="profile" data-view="finance" aria-label="ფინანსები">—</button>
+        <div class="tb-right">
+          <button class="pill newchat" id="new-chat" title="ახალი ჩატი" aria-label="ახალი ჩატი"><svg class="ic sm"><use href="#i-edit"/></svg><span>ახალი ჩატი</span></button>
+          <button class="pill" id="wallet-pill" data-tab="profile" data-view="finance" aria-label="ფინანსები">—</button>
+        </div>
       </header>
 
       <main>

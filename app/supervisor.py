@@ -333,7 +333,9 @@ def choose_alternative(user_id: str, request_id: str, candidate_id: str) -> dict
     entry = next((r for r in graded["ranking"] if r["id"] == candidate_id), None)
     if not entry:
         raise offers.OfferError("ეს ვარიანტი რეიტინგში არ არის", 404)
-    if current["status"] not in ("open", "expired", "cancelled", "failed"):
+    # An ordered offer may still lead to an alternative: that is a separate purchase with its own offer
+    # and its own Buy tap. Only an offer that is mid-payment (approved/paid) blocks a switch.
+    if current["status"] not in ("open", "expired", "cancelled", "failed", "ordered"):
         raise offers.OfferError("ამ მოთხოვნაზე შენაძენი უკვე მიმდინარეობს", 409)
     new = offers.reoffer(current, "ვარიანტის შეცვლა", entry)
     if not new:

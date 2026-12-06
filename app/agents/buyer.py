@@ -69,32 +69,25 @@ def pay_shop(offer_id: str) -> dict:
     if claimed != 1:
         raise gate.GateDenied("შეთავაზების გადახდა უკვე მიმდინარეობს")
 
+    amount_minor = current["checkout_total_minor"]
     if checkout.get("simulated"):
-        order = shops.place_order(checkout["cart_id"], {"type": "simulated"})
+        if sim_payout_enabled():
+            # Real shop, simulated order; the payment to the (stand-in) shop is a real TBC BIS sandbox call.
+            order = shops.place_order(checkout["cart_id"], {"type": "bank_transfer_pending"})
+            order, ref = _pay_by_bis(order, offer_id, amount_minor, config.SIM_SHOP_PAYOUT_IBAN,
+                                     f"{checkout['shop_domain']} (sandbox stand-in)"[:70], None)
+        else:
+            order = shops.place_order(checkout["cart_id"], {"type": "simulated"})
+            ref = "simulated"
         return {"request_id": offer["request_id"], "offer_id": offer_id, "stage": "order_placed",
                 "order_number": order["order_number"], "order_status": order["status"],
-                "total_paid_minor": current["checkout_total_minor"], "currency": current["currency"],
+                "total_paid_minor": amount_minor, "currency": current["currency"],
                 "delivery_estimate": order["delivery_estimate"], "order_url": order["order_url"],
-                "shop_payment_ref": "simulated"}
+                "shop_payment_ref": ref}
     shop = shops.shop_info(checkout["shop_domain"])
     if shop["accepts"] == "bank_transfer":
         order = shops.place_order(checkout["cart_id"], {"type": "bank_transfer_pending"})
-        try:
-            t = tbc.bis().transfer_to_other_bank_gel(
-                external_id=offer_id, debit_iban=config.TBC_BIS_DEBIT_ACCOUNT, credit_iban=shop["iban"],
-                amount_minor=current["checkout_total_minor"], beneficiary_name=shop["legal_name"],
-                beneficiary_tax_code=shop["tax_code"], description=f"Order {order['order_number']} {offer_id}")
-            st = tbc.bis().transfer_status(t["transfer_id"])
-        except Exception as exc:
-            shops.cancel_order(order["order_number"])
-            raise ShopError(f"მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა: {exc}") from exc
-        if st["ours"] in ("failed", "cancelled"):
-            shops.cancel_order(order["order_number"])
-            raise ShopError(f"მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა: {st.get('error') or st['status']}")
-        if st["ours"] == "succeeded":
-            shops.mark_order_paid(order["order_number"])
-            order["status"] = "confirmed"
-        ref = f"bis:{t['transfer_id']}"
+        order, ref = _pay_by_bis(order, offer_id, amount_minor, shop["iban"], shop["legal_name"], shop["tax_code"])
     else:
         order = shops.place_order(checkout["cart_id"], _company_card_handle())
         ref = f"card:{config.SHOP_CARD_VAULT_REF}"
@@ -103,3 +96,30 @@ def pay_shop(offer_id: str) -> dict:
             "total_paid_minor": current["checkout_total_minor"], "currency": current["currency"],
             "delivery_estimate": order["delivery_estimate"], "order_url": order["order_url"],
             "shop_payment_ref": ref}
+
+
+def sim_payout_enabled() -> bool:
+    """Pay real-web (simulated-checkout) shops by BIS transfer? Only outside production."""
+    return config.SIM_SHOP_PAYOUT == "bis" and config.TBC_MODE in ("mock", "sandbox")
+
+
+def _pay_by_bis(order: dict, offer_id: str, amount_minor: int, credit_iban: str, beneficiary_name: str,
+                beneficiary_tax_code) -> tuple[dict, str]:
+    """Send the shop its money by TBC BIS transfer. The offer_id is the transfer's external id, so a
+    retry can't pay twice. The order is confirmed only when TBC says Finished (Appendix B)."""
+    try:
+        t = tbc.bis().transfer_to_other_bank_gel(
+            external_id=offer_id, debit_iban=config.TBC_BIS_DEBIT_ACCOUNT, credit_iban=credit_iban,
+            amount_minor=amount_minor, beneficiary_name=beneficiary_name,
+            beneficiary_tax_code=beneficiary_tax_code, description=f"Order {order['order_number']} {offer_id}")
+        st = tbc.bis().transfer_status(t["transfer_id"])
+    except Exception as exc:
+        shops.cancel_order(order["order_number"])
+        raise ShopError(f"მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა: {exc}") from exc
+    if st["ours"] in ("failed", "cancelled"):
+        shops.cancel_order(order["order_number"])
+        raise ShopError(f"მაღაზიისთვის საბანკო გადარიცხვა ჩაიშალა: {st.get('error') or st['status']}")
+    if st["ours"] == "succeeded":
+        shops.mark_order_paid(order["order_number"])
+        order["status"] = "confirmed"
+    return order, f"bis:{t['transfer_id']}"
