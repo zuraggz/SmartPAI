@@ -33,17 +33,30 @@ class ApiError(Exception):
 DEMO_WHITELIST = ["modashop.demo", "tbilisi-wear.demo"]
 
 
-def create_demo_user(name: str) -> dict:
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s.]{2,24}$")
+PHONE_RE = re.compile(r"^[0-9+()\-\s]{6,24}$")
+PROFILE_LIMITS = {"name": 40, "email": 254, "phone": 24, "address": 120, "city": 60}
+
+
+def clean_email(value) -> str:
+    email = str(value or "").strip()
+    if email and not EMAIL_RE.match(email):
+        raise ApiError("მეილის ფორმატი არასწორია (მაგ.: name@example.com)")
+    return email[:PROFILE_LIMITS["email"]]
+
+
+def create_demo_user(name: str, email: str = "") -> dict:
     uid, token = db.new_id("u"), secrets.token_urlsafe(24)
+    email = clean_email(email)
     with db.tx() as c:
-        c.execute("INSERT INTO users (id, name, session_token, phone, address, city, created_at) "
-                  "VALUES (?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO users (id, name, session_token, phone, address, city, created_at, email) "
+                  "VALUES (?,?,?,?,?,?,?,?)",
                   (uid, name[:40] or "მომხმარებელი", token, "+995 555 12 34 56", "რუსთაველის გამზ. 12, ბინა 4",
-                   "Tbilisi", db.now()))
+                   "Tbilisi", db.now(), email or None))
         for i, d in enumerate(DEMO_WHITELIST):
             c.execute("INSERT INTO whitelist (user_id, position, domain) VALUES (?,?,?)", (uid, i, d))
     payments.seed_wallet(uid)
-    offers.say(uid, f"გამარჯობა, {name or 'მეგობარო'}! {supervisor.HELP}")
+    offers.say(uid, f"გამარჯობა, {name or 'მეგობარო'}! მე ვარ **SMARTPAI** — თქვენი AI სავაჭრო აგენტი. {supervisor.HELP}")
     return {"user_id": uid, "token": token}
 
 
@@ -72,8 +85,8 @@ def state(user: dict) -> dict:
                         f"ზომა {b['size']}" if b.get("size") else None,
                         f"≤ {fmt(b['budget_minor'])}"] if x), "watch_until": r["watch_until"]})
     out = {
-        "user": {"id": uid, "name": user["name"], "phone": user["phone"], "address": user["address"],
-                 "city": user["city"]},
+        "user": {"id": uid, "name": user["name"], "email": user.get("email") or "", "phone": user["phone"],
+                 "address": user["address"], "city": user["city"]},
         "mode": {"tbc": config.TBC_MODE, "payment": config.USER_PAYMENT_MODE, "ai": ai.available(),
                  "search": config.SEARCH_MODE, "mock_bank": isinstance(tbc.tpay(), tbc.MockTpay),
                  "bis_keys": bool(config.TBC_BIS_CLIENT_ID and config.TBC_BIS_CLIENT_SECRET)},
@@ -212,8 +225,52 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path[len("/static/"):])
 
         if method == "POST" and path == "/api/login":
-            name = str(self._body().get("name", "")).strip()
-            return self._json(200, create_demo_user(name))
+            body = self._body()
+            name = str(body.get("name", "")).strip()
+            return self._json(200, create_demo_user(name, body.get("email", "")))
+        if method == "POST" and path == "/api/profile":
+            # The user edits their own account. Delivery uses these values from the next checkout on.
+            user, body = self._user(), self._body()
+            changes = {}
+            for field, limit in PROFILE_LIMITS.items():
+                if field not in body:
+                    continue
+                value = str(body[field] or "").strip()
+                if field == "email":
+                    value = clean_email(value)
+                elif field == "phone" and value and not PHONE_RE.match(value):
+                    raise ApiError("ტელეფონის ნომერი არასწორია")
+                elif field in ("name", "address", "city") and not value:
+                    raise ApiError({"name": "სახელი", "address": "მისამართი", "city": "ქალაქი"}[field]
+                                   + " ცარიელი ვერ იქნება")
+                changes[field] = value[:limit] or None
+            if changes:
+                with db.tx() as c:
+                    c.execute("UPDATE users SET " + ", ".join(f"{k}=?" for k in changes) + " WHERE id=?",
+                              (*changes.values(), user["id"]))
+            return self._json(200, {"ok": True, "user": state(self._user())["user"]})
+        if method == "POST" and path == "/api/whitelist":
+            # The user's own tap in Profile (CLAUDE.md section 12: only the user changes the whitelist).
+            user, body = self._user(), self._body()
+            action = str(body.get("action", "add"))
+            domain = supervisor.normalize_domain(str(body.get("url", "")))
+            if not domain:
+                raise ApiError("ბმული ვერ გავიგე. ჩაწერეთ მაგ.: https://www.zoommer.ge ან zoommer.ge")
+            domains = supervisor.whitelist(user["id"])
+            if action == "add":
+                if domain in domains:
+                    raise ApiError(f"{domain} უკვე სიაშია")
+                if len(domains) >= 20:
+                    raise ApiError("სიაში მაქსიმუმ 20 მაღაზია ეტევა")
+                domains.append(domain)
+            elif action == "remove":
+                domains = [d for d in domains if d != domain]
+            elif action == "first":
+                domains = [domain] + [d for d in domains if d != domain] if domain in domains else domains
+            else:
+                raise ApiError("უცნობი მოქმედება")
+            supervisor._save_whitelist(user["id"], domains)
+            return self._json(200, {"ok": True, "domain": domain, "whitelist": domains})
         if method == "GET" and path == "/api/state":
             return self._json(200, state(self._user()))
         if method == "POST" and path == "/api/chat":
@@ -331,7 +388,7 @@ def serve():
     db.connect(config.DB_PATH)
     supervisor.start_background()
     httpd = ThreadingHTTPServer((config.HOST, config.PORT), Handler)
-    print(f"One-Tap Shopping (ka) on {config.PUBLIC_BASE_URL}  (TBC_MODE={config.TBC_MODE}, "
+    print(f"SMARTPAI on {config.PUBLIC_BASE_URL}  (TBC_MODE={config.TBC_MODE}, "
           f"payments={config.USER_PAYMENT_MODE}, search={config.SEARCH_MODE}, "
           f"Claude={'on' if config.ai_available() else 'off'})",
           flush=True)

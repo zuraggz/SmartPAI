@@ -10,7 +10,7 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, session_token TEXT UNIQUE,
-    phone TEXT, address TEXT, city TEXT, created_at REAL NOT NULL
+    phone TEXT, address TEXT, city TEXT, created_at REAL NOT NULL, email TEXT
 );
 CREATE TABLE IF NOT EXISTS whitelist (
     user_id TEXT NOT NULL, position INTEGER NOT NULL, domain TEXT NOT NULL,
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS security_events (
 MIGRATIONS = [
     "ALTER TABLE requests ADD COLUMN search_count INTEGER DEFAULT 0",
     "ALTER TABLE requests ADD COLUMN source TEXT DEFAULT 'demo'",
+    "ALTER TABLE users ADD COLUMN email TEXT",
 ]
 
 _lock = threading.RLock()

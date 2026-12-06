@@ -46,7 +46,7 @@ def _worker():
 
 
 # ---------------------------------------------------------------------------
-# whitelist (section 12) - only the user changes it, only through chat
+# whitelist (section 12) - only the user changes it: in chat, or in Profile (POST /api/whitelist)
 # ---------------------------------------------------------------------------
 def whitelist(user_id: str) -> list[str]:
     return [r["domain"] for r in db.query("SELECT domain FROM whitelist WHERE user_id=? ORDER BY position",

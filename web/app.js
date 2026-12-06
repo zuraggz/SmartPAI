@@ -1,4 +1,4 @@
-// ერთი შეხებით — კლიენტი. ესაუბრება მხოლოდ ჩვენს backend-ს, არასდროს ბანკს.
+// SMARTPAI — კლიენტი. ესაუბრება მხოლოდ ჩვენს backend-ს, არასდროს ბანკს.
 // სერვერიდან მოსული ტექსტი ყოველთვის textContent-ით ჩაისმება (არასდროს innerHTML).
 "use strict";
 
@@ -122,30 +122,41 @@ function signOut() { token = null; localStorage.removeItem("token"); S = null; l
 
 $("#login-btn").addEventListener("click", async () => {
   const name = $("#login-name").value.trim() || "ნიკა";
-  const r = await api("POST", "/api/login", { name });
+  const email = $("#login-email").value.trim();
+  let r;
+  try { r = await api("POST", "/api/login", { name, email }); } catch (e) { return toast(e.message); }
   token = r.token; localStorage.setItem("token", token);
   localStorage.setItem("seenNotif", "0");
   boot();
 });
-$("#login-name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#login-btn").click(); });
+["#login-name", "#login-email"].forEach((s) =>
+  $(s).addEventListener("keydown", (e) => { if (e.key === "Enter") $("#login-btn").click(); }));
 
 function boot() {
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
-  const h = location.hash.slice(1); if (["chat", "offers", "wallet", "orders"].includes(h)) showTab(h);
+  const h = location.hash.slice(1);
+  if (h === "wallet" || h === "finance") openProfile("finance");   // back from the bank page after a top-up
+  else if (["chat", "offers", "profile", "orders"].includes(h)) showTab(h);
   refresh();
 }
+// The browser jumps to the element whose id matches the URL hash (#wallet...), which can scroll the
+// phone frame and hide its top bar. CSS overflow: clip prevents that; this resets it on older browsers.
+window.addEventListener("load", () => { const p = $("#phone"); if (p) p.scrollTop = 0; });
 
 // ---------------------------------------------------------------- ტაბები
-const TITLES = { chat: "ასისტენტი", offers: "შეთავაზებები", wallet: "საფულე", orders: "შეკვეთები" };
+const TITLES = { chat: "ასისტენტი", offers: "შეთავაზებები", profile: "პროფილი", orders: "შეკვეთები" };
+// SMARTP + glowing "AI": the brand puts the AI part first.
+const brand = () => el("span", { class: "brand" }, "SMARTP", el("b", { class: "ai" }, "AI"));
 function showTab(name) {
   tab = name;
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== "tab-" + name));
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  $("#tab-title").textContent = TITLES[name];
+  $("#tab-title").replaceChildren(name === "chat" ? brand() : TITLES[name]);
   history.replaceState(null, "", "#" + name);
   if (name === "chat") scrollChat();
 }
-document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () =>
+  b.dataset.tab === "profile" ? openProfile(b.dataset.view || "menu") : showTab(b.dataset.tab)));
 
 // ---------------------------------------------------------------- განახლება
 async function refresh() {
@@ -174,9 +185,9 @@ function render() {
   const w = S.wallet;
   $("#wallet-pill").replaceChildren(icon("wallet", "ic sm"),
     w.mode === "wallet" ? fmt(w.available_minor) : (w.has_card ? w.card_mask.slice(-4) : "+"));
-  $("#mode-line").textContent = (S.mode.ai ? "Claude" : "ჩაშენებული") + " · " +
+  $("#mode-line").textContent = "AI აგენტები · " + (S.mode.ai ? "Claude" : "ჩაშენებული") + " · " +
     (S.mode.search === "live" ? "ვები" : "დემო");
-  renderChat(); renderOffers(); renderWallet(); renderOrders(); renderDemo(); handleNotifications();
+  renderChat(); renderOffers(); renderProfile(); renderOrders(); renderDemo(); handleNotifications();
   if (openOfferId) renderSheet();
 }
 
@@ -187,7 +198,7 @@ function doAction(b) {
   if (b.action === "send") return sendChat(b.text);
   if (b.action === "buy") return buy(b.offer_id);
   if (b.action === "open_offer") return openOffer(b.offer_id);
-  if (b.action === "open_wallet") return showTab("wallet");
+  if (b.action === "open_wallet") return openProfile("finance");
   if (b.action === "open_orders") return showTab("orders");
   if (b.action === "edit_request" || b.action === "focus_chat") { showTab("chat"); $("#chat-input").focus(); }
 }
@@ -266,7 +277,7 @@ async function buy(offerId, confirmed = false) {
     await refresh();
     if (r.new_offer_id) openOffer(r.new_offer_id);
     else if (good) { closeSheet(); setTimeout(() => showTab("orders"), 1400); }
-    else if (r.status === "insufficient_funds") { closeSheet(); showTab("wallet"); }
+    else if (r.status === "insufficient_funds") { closeSheet(); openProfile("finance"); }
   } catch (e) {
     toast(e.message); setBuyState(offerId, "fail", 900); await refresh();
   }
@@ -417,7 +428,7 @@ function showBanner(n) {
   const o = n.offer_id && S.offers.find((x) => x.offer_id === n.offer_id);
   const live = o && o.status === "open" && !o.expired;
   b.replaceChildren(...clean([
-    el("div", { class: "b-app" }, icon("bag", "ic xs"), "ერთი შეხებით"),
+    el("div", { class: "b-app" }, icon("spark", "ic xs"), "SMARTPAI"),
     el("div", { class: "b-row" },
       o ? productArt(o.item.product_type, o.item.variant.color, "sm", "", o.item.image_url) : icon("bell"),
       el("div", { style: "flex:1;min-width:0" },
@@ -438,18 +449,77 @@ const KIND = { seed: ["spark", "საწყისი ბალანსი", "i
   hold: ["lock", "დაჯავშნა", "hold"], hold_release: ["undo", "ჯავშნის მოხსნა", "hold"],
   capture: ["bag", "შენაძენი", "out"], refund: ["undo", "დაბრუნება", "in"] };
 
-function renderWallet() {
-  const box = $("#wallet"); box.replaceChildren();
-  const w = S.wallet;
+// Profile: one tab with three sections (finances, trusted shops, account).
+// The tab is rebuilt only when the data its current view shows changes, and never while the user is
+// typing, so a background refresh can't wipe a half-typed URL or address.
+let profileView = "menu", editingAccount = false, profileSig = "";
+
+function openProfile(view = "menu") {
+  profileView = view; editingAccount = false; profileSig = "";
+  showTab("profile");
+  if (S) renderProfile(true);
+}
+
+function renderProfile(force = false) {
+  if (!S) return;
+  if (editingAccount && !force) return;
+  const v = profileView;
+  const sig = JSON.stringify([v, editingAccount,
+    v === "menu" ? [S.user, S.wallet.available_minor, S.wallet.mode, S.whitelist.length] : null,
+    v === "finance" ? [S.wallet, S.ledger] : null,
+    v === "shops" ? S.whitelist : null,
+    v === "account" ? S.user : null]);
+  if (!force && sig === profileSig) return;
+  profileSig = sig;
+  const typed = $("#shop-url") ? $("#shop-url").value : "";
+  const box = $("#profile");
+  box.replaceChildren(...clean([
+    v === "finance" ? financeView() : v === "shops" ? shopsView(typed) : v === "account" ? accountView() : profileMenu(),
+  ]));
+}
+
+function subHeader(title, ic) {
+  return el("div", { class: "sub-head" },
+    el("button", { class: "back", "aria-label": "უკან", onclick: () => openProfile("menu") }, icon("back", "ic sm"), "პროფილი"),
+    el("div", { class: "sub-title" }, icon(ic, "ic sm"), title));
+}
+
+function profileMenu() {
+  const u = S.user, w = S.wallet;
+  const initial = (u.name || "?").trim().charAt(0).toUpperCase();
+  const row = (view, ic, title, sub) => el("button", { class: "menu-row", "aria-label": title, onclick: () => openProfile(view) },
+    el("div", { class: "ir" }, icon(ic, "ic sm")),
+    el("div", { class: "mt-txt" }, el("div", { class: "t" }, title), el("div", { class: "s tiny muted" }, sub)),
+    icon("chev", "ic sm chev"));
+  const n = S.whitelist.length;
+  return [
+    el("div", { class: "card profile-card" },
+      el("div", { class: "avatar" }, initial),
+      el("div", { class: "pc-txt" },
+        el("div", { class: "pc-name" }, u.name),
+        el("div", { class: "tiny muted" }, u.email || "მეილი არ არის მითითებული"),
+        el("div", { class: "tiny muted row" }, icon("pin", "ic xs"), u.city))),
+    el("div", { class: "card menu" },
+      row("finance", "wallet", "ფინანსები",
+        w.mode === "wallet" ? `ბალანსი ${fmt(w.available_minor)} · მოძრაობა` : "ბარათი · მოძრაობა"),
+      row("shops", "store", "სანდო მაღაზიები",
+        n ? `${n} მაღაზია · AI აქ ეძებს პირველად` : "დაამატეთ მაღაზია ბმულით"),
+      row("account", "user", "ექაუნთი", "მეილი, ტელეფონი, მისამართი")),
+    el("button", { class: "link danger", style: "margin:6px 0 0", onclick: signOut }, icon("logout", "ic sm"), "გასვლა"),
+  ];
+}
+
+function financeView() {
+  const w = S.wallet, out = [subHeader("ფინანსები", "wallet")];
   if (w.mode === "wallet") {
-    box.append(el("div", { class: "card balance-card" },
+    out.push(el("div", { class: "card balance-card" },
       el("div", { class: "lbl" }, icon("wallet", "ic sm"), "ბალანსი"),
       el("div", { class: "balance" }, fmt(w.available_minor)),
       w.held_minor ? el("div", { class: "row tiny", style: "color:#ffd98a" }, icon("lock", "ic xs"),
         `${fmt(w.held_minor)} დაჯავშნილია`) : null,
       el("div", { class: "topup-row" }, [20, 50, 100].map((a) =>
         el("button", { onclick: () => topUp(a) }, icon("plus", "ic xs"), a + "₾")))));
-    box.append(el("div", { class: "section-title" }, icon("clock", "ic sm"), "მოძრაობა"));
+    out.push(el("div", { class: "section-title" }, icon("clock", "ic sm"), "მოძრაობა"));
     const led = el("div", { class: "card" });
     for (const e of S.ledger) {
       const [ic, label, tone] = KIND[e.kind] || ["tag", e.kind, "out"];
@@ -460,29 +530,92 @@ function renderWallet() {
           (e.amount_minor > 0 ? "+" : "−") + fmt(Math.abs(e.amount_minor)))));
     }
     if (!S.ledger.length) led.append(el("div", { class: "muted tiny" }, "ჯერ მოძრაობა არ არის"));
-    box.append(led);
+    out.push(led);
   } else {
-    box.append(el("div", { class: "card balance-card" },
+    out.push(el("div", { class: "card balance-card" },
       el("div", { class: "lbl" }, icon("card", "ic sm"), "ბარათი"),
       el("div", { class: "balance", style: "font-size:24px" }, w.has_card ? w.card_mask : "—"),
       el("div", { class: "topup-row" },
         el("button", { onclick: saveCard }, icon("plus", "ic xs"), w.has_card ? "შეცვლა" : "დამატება"))));
-    box.append(el("div", { class: "row tiny muted", style: "padding:0 4px" }, icon("shield", "ic xs"),
+    out.push(el("div", { class: "row tiny muted", style: "padding:0 4px" }, icon("shield", "ic xs"),
       "ბარათს მხოლოდ ბანკის გვერდზე წერთ"));
   }
-  box.append(el("div", { class: "section-title" }, icon("store", "ic sm"), "სანდო მაღაზიები"));
-  const wl = el("div", { class: "card" });
-  if (S.whitelist.length) S.whitelist.forEach((d, i) => wl.append(el("div", { class: "wl-row" },
-    el("span", { class: "n" }, i + 1), icon("store", "ic sm"), el("span", { style: "flex:1" }, d))));
-  else wl.append(el("div", { class: "muted tiny" }, "ცარიელია"));
-  box.append(wl);
-  box.append(el("div", { class: "section-title" }, icon("pin", "ic sm"), "მიწოდება"));
-  box.append(el("div", { class: "card" },
-    el("div", { class: "row", style: "font-size:13px" }, icon("pin", "ic sm"),
-      el("div", {}, el("div", {}, `${S.user.address}, ${S.user.city}`),
-        el("div", { class: "tiny muted mono" }, S.user.phone)))));
-  box.append(el("button", { class: "link danger", style: "margin:6px 0 0", onclick: signOut },
-    icon("logout", "ic sm"), "გასვლა"));
+  return out;
+}
+
+function shopsView(typed = "") {
+  const input = el("input", { id: "shop-url", type: "url", inputmode: "url", autocomplete: "off",
+    placeholder: "https://www.shop.ge", maxlength: "300" });
+  input.value = typed;
+  const form = el("form", { class: "shop-add", onsubmit: (e) => { e.preventDefault(); whitelistAction("add", input.value); } },
+    input, el("button", { class: "primary", type: "submit" }, icon("plus", "ic xs"), "დამატება"));
+  const list = el("div", { class: "card" });
+  S.whitelist.forEach((d, i) => list.append(el("div", { class: "wl-row" },
+    el("span", { class: "n" }, i + 1),
+    icon("store", "ic sm"),
+    el("a", { class: "wl-domain", href: "https://" + d, target: "_blank", rel: "noopener noreferrer" }, d),
+    i > 0 ? el("button", { class: "icon-btn", title: "პირველ ადგილზე", "aria-label": "პირველ ადგილზე",
+      onclick: () => whitelistAction("first", d) }, icon("up", "ic sm")) : null,
+    el("button", { class: "icon-btn danger", title: "წაშლა", "aria-label": "წაშლა " + d,
+      onclick: () => whitelistAction("remove", d) }, icon("trash", "ic sm")))));
+  if (!S.whitelist.length) list.append(el("div", { class: "muted tiny" }, "სია ცარიელია. ჩასვით მაღაზიის ბმული ზემოთ."));
+  return [
+    subHeader("სანდო მაღაზიები", "store"),
+    el("div", { class: "row tiny muted", style: "padding:0 4px 10px" }, icon("spark", "ic xs"),
+      "AI აგენტი ჯერ ამ მაღაზიებში ეძებს, თანმიმდევრობით, მერე — დანარჩენ ვებში."),
+    form, list,
+  ];
+}
+
+async function whitelistAction(action, url) {
+  if (!String(url || "").trim()) return toast("ჩასვით მაღაზიის ბმული, მაგ.: https://www.shop.ge");
+  try {
+    const r = await api("POST", "/api/whitelist", { action, url });
+    S.whitelist = r.whitelist;
+    if (action === "add" && $("#shop-url")) $("#shop-url").value = "";
+    renderProfile(true);
+    toast(action === "add" ? `${r.domain} დაემატა სანდო მაღაზიებში` :
+          action === "remove" ? `${r.domain} წაიშალა სიიდან` : `${r.domain} ახლა პირველია`);
+  } catch (e) { toast(e.message); }
+}
+
+const ACCOUNT_FIELDS = [
+  ["name", "user", "სახელი", "text"], ["email", "mail", "მეილი", "email"], ["phone", "phone", "ტელეფონი", "tel"],
+  ["city", "pin", "ქალაქი", "text"], ["address", "truck", "მისამართი", "text"],
+];
+
+function accountView() {
+  const u = S.user, out = [subHeader("ექაუნთი", "user")];
+  if (!editingAccount) {
+    out.push(el("div", { class: "card" }, ACCOUNT_FIELDS.map(([k, ic, label]) => el("div", { class: "acc-row" },
+      el("div", { class: "ir" }, icon(ic, "ic sm")),
+      el("div", {}, el("div", { class: "tiny muted" }, label), el("div", { class: "acc-val" }, u[k] || "—"))))));
+    out.push(el("button", { class: "primary big", onclick: () => { editingAccount = true; renderProfile(true); } },
+      "შეცვლა"));
+  } else {
+    const form = el("form", { class: "card acc-form", onsubmit: (e) => { e.preventDefault(); saveAccount(form); } },
+      ACCOUNT_FIELDS.map(([k, ic, label, type]) => el("label", {},
+        el("span", { class: "tiny muted row" }, icon(ic, "ic xs"), label),
+        el("input", { name: k, type, value: u[k] || "", maxlength: k === "address" ? "120" : "254",
+          autocomplete: { name: "name", email: "email", phone: "tel", city: "address-level2", address: "street-address" }[k] }))),
+      el("div", { class: "row", style: "gap:8px;margin-top:6px" },
+        el("button", { class: "primary", type: "submit", style: "flex:1" }, "შენახვა"),
+        el("button", { class: "secondary", type: "button", style: "flex:1",
+          onclick: () => { editingAccount = false; renderProfile(true); } }, "გაუქმება")));
+    out.push(form);
+  }
+  out.push(el("div", { class: "row tiny muted", style: "padding:8px 4px 0" }, icon("shield", "ic xs"),
+    "მონაცემები მხოლოდ ამ აპის ბაზაში ინახება. შეკვეთა ამ მისამართზე მოგივათ."));
+  return out;
+}
+
+async function saveAccount(form) {
+  const body = Object.fromEntries(new FormData(form).entries());
+  try {
+    const r = await api("POST", "/api/profile", body);
+    S.user = r.user; editingAccount = false; renderProfile(true);
+    toast("ექაუნთი განახლდა");
+  } catch (e) { toast(e.message); }
 }
 
 async function topUp(a) {
