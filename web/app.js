@@ -900,10 +900,7 @@ function renderOrders() {
               el("span", { class: "mono" }, "#" + o.shop_order_number))))),
       el("div", { class: "track" },
         el("div", { class: "step on" }), el("div", { class: "step " + (bad ? "bad" : "on") }),
-        el("div", { class: "step " + (done ? "on" : bad ? "bad" : "") })),
-      o.status === "confirmed" && S.demo
-        ? el("button", { class: "link danger tiny", onclick: () => demo("shop-cancel", { order_id: o.id }) },
-            icon("x", "ic xs"), "დემო: მაღაზია აუქმებს") : null));
+        el("div", { class: "step " + (done ? "on" : bad ? "bad" : "") }))));
   }
 }
 
@@ -919,6 +916,17 @@ function renderDemo() {
     for (const [id, l] of listings) sel.append(el("option", { value: id }, `${l.title} (${l.shop})`));
     if (keep) sel.value = keep;
   }
+  // "მაღაზია აუქმებს": only confirmed orders can be cancelled by the shop
+  const cancelSel = $("#cancel-order"), cancelBtn = $('[data-demo="shop-cancel"]');
+  const cancellable = (S.orders || []).filter((o) => o.status === "confirmed");
+  const sig = cancellable.map((o) => o.id).join(",");
+  if (cancelSel.dataset.sig !== sig) {
+    const keep = cancelSel.value; cancelSel.dataset.sig = sig; cancelSel.replaceChildren();
+    if (!cancellable.length) cancelSel.append(el("option", { value: "" }, "დადასტურებული შეკვეთა არ არის"));
+    for (const o of cancellable) cancelSel.append(el("option", { value: o.id }, `#${o.shop_order_number} · ${o.title}`));
+    if (keep && cancellable.some((o) => String(o.id) === keep)) cancelSel.value = keep;
+  }
+  cancelSel.disabled = cancelBtn.disabled = !cancellable.length;
   const sec = $("#security"); sec.replaceChildren();
   if (!S.security_events.length) sec.textContent = "ჯერ მავნე ტექსტი არ შეგვხვედრია.";
   const seen = new Map();
@@ -957,6 +965,10 @@ async function demo(action, body = {}) {
 document.querySelectorAll("[data-demo]").forEach((b) => b.addEventListener("click", () => {
   const a = b.dataset.demo;
   if (a === "price") return demo("price", { listing_id: $("#price-listing").value, price: $("#price-value").value });
+  if (a === "shop-cancel") {
+    const id = $("#cancel-order").value;
+    return id ? demo("shop-cancel", { order_id: id }) : toast("დადასტურებული შეკვეთა არ არის");
+  }
   if (a === "reset" && !confirm("გავანულოთ დემო?")) return;
   demo(a);
 }));
