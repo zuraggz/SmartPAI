@@ -35,7 +35,7 @@ const rich = (text) => {           // **bold** -> <strong>, უსაფრთ�
 const gradeClass = (g) => "grade g-" + g[0];
 
 // ---------------------------------------------------------------- პროდუქტის გამოსახულება
-const PAINT = { black: "#23262f", white: "#eef1f8", grey: "#98a1b4", navy: "#2b4794", blue: "#3b82f6",
+const PAINT = { black: "#23262f", white: "#fbfaf7", grey: "#98a1b4", navy: "#2b4794", blue: "#3b82f6",
   red: "#e8424f", green: "#2fb978", beige: "#d9c7a4", brown: "#7d5536" };
 const SHAPE = {
   shirt: ["M44 20 30 26 18 47l13 8 6-9v57h46V46l6 9 13-8-12-21-14-6-16 11-16-11Z", "M44 20l16 11 16-11"],
@@ -55,18 +55,18 @@ function productArt(type, color, size = "md", state = "", img = null) {
   svg.setAttribute("viewBox", "0 0 120 120");
   const halo = document.createElementNS(SVGNS, "circle");
   halo.setAttribute("cx", "60"); halo.setAttribute("cy", "58"); halo.setAttribute("r", "40");
-  halo.setAttribute("fill", paint); halo.setAttribute("opacity", ".16");
-  halo.setAttribute("filter", "blur(1px)");
+  halo.setAttribute("fill", paint); halo.setAttribute("opacity", ".14");
+  const light = ["white", "beige", "grey"].includes(color);
   svg.append(halo);
   const body = document.createElementNS(SVGNS, "path");
   body.setAttribute("d", paths[0]); body.setAttribute("fill", paint);
-  body.setAttribute("stroke", "rgba(255,255,255,.28)"); body.setAttribute("stroke-width", "1.6");
+  body.setAttribute("stroke", light ? "rgba(22,24,29,.38)" : "rgba(22,24,29,.22)"); body.setAttribute("stroke-width", "1.6");
   body.setAttribute("stroke-linejoin", "round");
   svg.append(body);
   if (paths[1]) {
     const det = document.createElementNS(SVGNS, "path");
     det.setAttribute("d", paths[1]); det.setAttribute("fill", "none");
-    det.setAttribute("stroke", "rgba(255,255,255,.35)"); det.setAttribute("stroke-width", "1.6");
+    det.setAttribute("stroke", light ? "rgba(22,24,29,.34)" : "rgba(255,255,255,.4)"); det.setAttribute("stroke-width", "1.6");
     det.setAttribute("stroke-linecap", "round");
     svg.append(det);
   }
@@ -158,7 +158,7 @@ $("#chat-history").addEventListener("click", () => openHistory());
 
 // ---------------------------------------------------------------- ტაბები
 const TITLES = { chat: "ასისტენტი", offers: "შეთავაზებები", profile: "პროფილი", orders: "შეკვეთები" };
-// SMARTP + glowing "AI": the brand puts the AI part first.
+// SMARTP + "AI" in the accent colour.
 const brand = () => el("span", { class: "brand" }, "SMARTP", el("b", { class: "ai" }, "AI"));
 function showTab(name) {
   tab = name;
@@ -390,7 +390,7 @@ function offerCard(o, inChat = false) {
   const live = o.status === "open" && !o.expired;
   const state = buyState.get(o.offer_id) || "";
   const art = productArt(o.item.product_type, o.item.variant.color, "lg", state, o.item.image_url);
-  const card = el("div", { class: "card offer", onclick: (e) => { if (!e.target.closest("button")) openOffer(o.offer_id); } },
+  const card = el("div", { class: "card offer linked", onclick: (e) => { if (!e.target.closest("button")) openOffer(o.offer_id); } },
     art,
     el("div", { class: "offer-body" },
       el("div", { class: "between" },
@@ -432,7 +432,7 @@ function renderOffers() {
   const past = S.offers.filter((o) => !(o.status === "open" && !o.expired)).slice(0, 6);
   if (past.length) {
     box.append(el("div", { class: "section-title" }, icon("clock", "ic sm"), "ადრინდელი"));
-    past.forEach((o) => box.append(el("div", { class: "card order-card", onclick: () => openOffer(o.offer_id) },
+    past.forEach((o) => box.append(el("div", { class: "card order-card linked", onclick: () => openOffer(o.offer_id) },
       productArt(o.item.product_type, o.item.variant.color, "sm", buyState.get(o.offer_id) || "", o.item.image_url),
       el("div", { style: "flex:1;min-width:0" },
         el("div", { style: "font-size:13px" }, o.item.title),
@@ -600,7 +600,7 @@ function renderProfile(force = false) {
   const box = $("#profile");
   box.replaceChildren(...clean([
     v === "finance" ? financeView() : v === "shops" ? shopsView(typed) : v === "account" ? accountView()
-      : v === "daily" ? dailyView() : profileMenu(),
+      : v === "daily" ? dailyView() : v === "visual" ? visualView() : profileMenu(),
   ]));
 }
 
@@ -631,8 +631,40 @@ function profileMenu() {
       row("shops", "store", "სანდო მაღაზიები",
         n ? `${n} მაღაზია · AI აქ ეძებს პირველად` : "დაამატეთ მაღაზია ბმულით"),
       row("daily", "repeat", "ყოველდღიური ძიება", dailyMenuText()),
-      row("account", "user", "ექაუნთი", "მეილი, ტელეფონი, მისამართი")),
+      row("account", "user", "ექაუნთი", "მეილი, ტელეფონი, მისამართი"),
+      row("visual", "eye", "ვიზუალი", isDark() ? "მუქი რეჟიმი" : "ღია რეჟიმი")),
     el("button", { class: "link danger", style: "margin:6px 0 0", onclick: signOut }, icon("logout", "ic sm"), "გასვლა"),
+  ];
+}
+
+// ---------------------------------------------------------------- ვიზუალი (ღია / მუქი რეჟიმი)
+// A device preference: kept in localStorage and applied in <head> before the first paint.
+const isDark = () => document.documentElement.dataset.theme === "dark";
+function setTheme(theme) {
+  const dark = theme === "dark";
+  if (dark) document.documentElement.dataset.theme = "dark"; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch (e) { /* private mode: this visit only */ }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = dark ? "#15171B" : "#F6F5F2";
+  renderProfile(true);
+}
+
+function visualView() {
+  const dark = isDark();
+  const opt = (theme, label) => el("button", { class: "theme-opt" + ((theme === "dark") === dark ? " on" : ""),
+      "aria-pressed": (theme === "dark") === dark ? "true" : "false", onclick: () => setTheme(theme) },
+    el("span", { class: "sw " + theme }, el("i"), el("i"), el("i")), label);
+  return [
+    subHeader("ვიზუალი", "eye"),
+    el("div", { class: "card acc-card" },
+      el("div", { class: "setting-row" },
+        el("div", { class: "ir" }, icon(dark ? "moon" : "sun", "ic sm")),
+        el("div", { class: "mt-txt" }, el("div", { class: "t" }, "მუქი რეჟიმი"),
+          el("div", { class: "tiny muted" }, dark ? "ჩართულია · თვალისთვის მსუბუქი ღამით" : "გამორთულია · ღია ფონი")),
+        switchBtn(dark, "მუქი რეჟიმი", (on) => setTheme(on ? "dark" : "light")))),
+    el("div", { class: "theme-preview" }, opt("light", "ღია"), opt("dark", "მუქი")),
+    el("div", { class: "row tiny muted", style: "padding:12px 4px 0" }, icon("lock", "ic xs"),
+      "ეს პარამეტრი ამ მოწყობილობაზე ინახება."),
   ];
 }
 
@@ -725,7 +757,7 @@ function financeView() {
     out.push(el("div", { class: "card balance-card" },
       el("div", { class: "lbl" }, icon("wallet", "ic sm"), "ბალანსი"),
       el("div", { class: "balance" }, fmt(w.available_minor)),
-      w.held_minor ? el("div", { class: "row tiny", style: "color:#ffd98a" }, icon("lock", "ic xs"),
+      w.held_minor ? el("div", { class: "row tiny held" }, icon("lock", "ic xs"),
         `${fmt(w.held_minor)} დაჯავშნილია`) : null,
       el("div", { class: "topup-row" }, [20, 50, 100].map((a) =>
         el("button", { onclick: () => topUp(a) }, icon("plus", "ic xs"), a + "₾")))));
@@ -851,7 +883,7 @@ function renderOrders() {
       el("div", { class: "order-card" },
         productArt(o.product_type, o.color, "md", bad ? "" : done ? "ok" : "", o.image_url),
         el("div", { style: "flex:1;min-width:0;display:flex;flex-direction:column;gap:6px" },
-          el("div", { class: "between" }, el("h4", {}, o.title), statusChip(ORDER_STATUS, o.status)),
+          el("div", { class: "between order-head" }, el("h4", {}, o.title), statusChip(ORDER_STATUS, o.status)),
           el("div", { class: "chipline" },
             el("span", { class: "meta" }, icon("store", "ic xs"), o.shop_domain),
             el("span", { class: "meta" }, icon("truck", "ic xs"), o.delivery_estimate),
