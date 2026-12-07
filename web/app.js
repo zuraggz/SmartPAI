@@ -93,6 +93,9 @@ const statusChip = (map, key, expired) => {
   return el("span", { class: "status " + k }, icon(ic, "ic xs"), label);
 };
 
+// The sign-in is kept across page reloads only if the user ticked "დამიმახსოვრე" (remember me).
+// Otherwise the token lives in memory only, so reloading the page shows the login screen again.
+if (localStorage.getItem("remember") !== "1") localStorage.removeItem("token");
 let token = localStorage.getItem("token");
 let S = null, lastHash = "", tab = "chat", openOfferId = null, waiting = false;
 const buyState = new Map();        // offer_id -> pending | ok | fail | blank
@@ -117,20 +120,33 @@ function toast(text, ms = 4200) {
 }
 
 // ---------------------------------------------------------------- შესვლა
-function signOut() { token = null; localStorage.removeItem("token"); S = null; lastHash = "";
+function signOut() { token = null; localStorage.removeItem("token"); localStorage.removeItem("remember"); S = null; lastHash = "";
   $("#app").classList.add("hidden"); $("#login").classList.remove("hidden"); }
 
 $("#login-btn").addEventListener("click", async () => {
-  const name = $("#login-name").value.trim() || "ნიკა";
-  const email = $("#login-email").value.trim();
+  const nameEl = $("#login-name"), emailEl = $("#login-email");
+  const name = nameEl.value.trim();
+  const email = emailEl.value.trim();
+  // Both fields are required: mark the empty ones and don't sign in.
+  nameEl.classList.toggle("invalid", !name);
+  emailEl.classList.toggle("invalid", !email);
+  if (!name || !email) {
+    toast(!name && !email ? "შეიყვანეთ სახელი და მეილი" : !name ? "სახელი ცარიელი ვერ იქნება" : "მეილი ცარიელი ვერ იქნება");
+    (!name ? nameEl : emailEl).focus();
+    return;
+  }
   let r;
   try { r = await api("POST", "/api/login", { name, email }); } catch (e) { return toast(e.message); }
-  token = r.token; localStorage.setItem("token", token);
+  token = r.token;
+  if ($("#login-remember").checked) { localStorage.setItem("token", token); localStorage.setItem("remember", "1"); }
+  else { localStorage.removeItem("token"); localStorage.removeItem("remember"); }
   localStorage.setItem("seenNotif", "0");
   boot();
 });
 ["#login-name", "#login-email"].forEach((s) =>
   $(s).addEventListener("keydown", (e) => { if (e.key === "Enter") $("#login-btn").click(); }));
+["#login-name", "#login-email"].forEach((s) =>
+  $(s).addEventListener("input", (e) => { if (e.target.value.trim()) e.target.classList.remove("invalid"); }));
 
 function boot() {
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
@@ -200,8 +216,7 @@ function render() {
   const w = S.wallet;
   $("#wallet-pill").replaceChildren(icon("wallet", "ic sm"),
     w.mode === "wallet" ? fmt(w.available_minor) : (w.has_card ? w.card_mask.slice(-4) : "+"));
-  $("#mode-line").textContent = "AI აგენტები · " + (S.mode.ai ? "Claude" : "ჩაშენებული") + " · " +
-    (S.mode.search === "live" ? "ვები" : "დემო");
+  $("#mode-line").textContent = "AI აგენტები";
   renderChat(); renderOffers(); renderProfile(); renderOrders(); renderDemo(); handleNotifications();
   if (openOfferId) renderSheet();
 }
@@ -969,7 +984,16 @@ document.querySelectorAll("[data-demo]").forEach((b) => b.addEventListener("clic
     const id = $("#cancel-order").value;
     return id ? demo("shop-cancel", { order_id: id }) : toast("დადასტურებული შეკვეთა არ არის");
   }
-  if (a === "reset" && !confirm("გავანულოთ დემო?")) return;
+  // Reset asks for a second tap inside the page instead of a browser confirm() pop-up,
+  // which some browsers (such as the Claude app's browser pane) block, so the reset never ran.
+  if (a === "reset" && !b.classList.contains("confirming")) {
+    b.classList.add("confirming"); b._label = b._label || b.textContent;
+    b.textContent = "დააჭირეთ ისევ დასადასტურებლად";
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.classList.remove("confirming"); b.textContent = b._label; }, 4000);
+    return;
+  }
+  if (a === "reset") { clearTimeout(b._t); b.classList.remove("confirming"); b.textContent = b._label; }
   demo(a);
 }));
 document.querySelectorAll("[data-say]").forEach((b) => b.addEventListener("click", () => {

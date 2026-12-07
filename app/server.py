@@ -284,7 +284,15 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/api/login":
             body = self._body()
             name = str(body.get("name", "")).strip()
-            return self._json(200, create_demo_user(name, body.get("email", "")))
+            email = str(body.get("email", "")).strip()
+            # Both fields are required to sign in (the browser checks too, but the server is the real gate).
+            if not name and not email:
+                raise ApiError("შეიყვანეთ სახელი და მეილი")
+            if not name:
+                raise ApiError("სახელი ცარიელი ვერ იქნება")
+            if not email:
+                raise ApiError("მეილი ცარიელი ვერ იქნება")
+            return self._json(200, create_demo_user(name, email))
         if method == "POST" and path == "/api/profile":
             # The user edits their own account. Delivery uses these values from the next checkout on.
             user, body = self._user(), self._body()

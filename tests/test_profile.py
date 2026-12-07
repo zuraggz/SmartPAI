@@ -60,6 +60,13 @@ class ProfileApi(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("მეილი", data["error"])
 
+    def test_blank_name_or_email_at_sign_in_is_refused(self):
+        for body in ({"name": "", "email": ""}, {"name": "   ", "email": "nika@example.com"},
+                     {"name": "Nika", "email": ""}, {"name": "Nika"}, {}):
+            status, data = self.call("/api/login", body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", data)
+
     def test_edit_account_updates_delivery_details(self):
         token = self.login()
         status, data = self.call("/api/profile", {"email": "new@example.ge", "phone": "+995 599 11 22 33",

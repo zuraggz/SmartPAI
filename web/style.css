@@ -127,6 +127,10 @@ main { flex: 1; min-height: 0; position: relative; }
 .login input { height: 48px; padding: 0 16px; border: 1px solid var(--line-2); border-radius: var(--r-md); font-size: 16px;
   background: var(--surface); outline: none; text-align: center; transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease); }
 .login input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.login input.invalid { border-color: #d64545; box-shadow: 0 0 0 3px rgba(214, 69, 69, .18); }
+.login .remember { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px;
+  color: var(--muted); cursor: pointer; user-select: none; }
+.login .remember input { width: 18px; height: 18px; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .login-facts { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 12px; color: var(--muted); font-size: 13px; }
 .login-facts span { display: inline-flex; align-items: center; gap: 5px; }
 

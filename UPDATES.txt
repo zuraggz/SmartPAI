@@ -1,0 +1,63 @@
+SMARTPAI - UPDATE LOG
+=====================
+Every change we make to the project is written here, newest at the bottom.
+Format: date - what changed - which files - how it was checked.
+
+
+[2026-12-06] Login: name and email are now required
+---------------------------------------------------
+Before: the name could be left blank (it silently became "ნიკა") and the email was optional.
+Now:    you can't sign in unless both the name and the email are filled in.
+
+- Browser (web/app.js): pressing "დაწყება" with an empty field doesn't sign in. It shows a
+  message ("შეიყვანეთ სახელი და მეილი", "სახელი ცარიელი ვერ იქნება" or
+  "მეილი ცარიელი ვერ იქნება"), outlines the empty field in red and puts the cursor in it.
+  The red outline goes away as soon as you type in that field.
+- Server (app/server.py, POST /api/login): refuses a blank name or email with an error
+  (HTTP 400), so the rule can't be skipped by calling the server directly. A whitespace-only
+  value counts as blank. The email must still be in a valid format (as before).
+- web/index.html: both login fields are marked "required".
+- web/style.css: added the red outline style for an empty field (.login input.invalid).
+- tests/test_profile.py: new test that a blank name, a blank email or both are refused.
+
+
+[2026-12-06] Login page: removed "200₾"
+---------------------------------------
+- web/index.html: removed the "200₾" (wallet) item from the row of facts under the
+  "დაწყება" button. The row now shows: AI აგენტები · თბილისი · უსაფრთხო.
+- Only the login page changed. Each new demo user still starts with a 200₾ wallet.
+
+
+[2026-12-06] Header: shows only "AI აგენტები"
+---------------------------------------------
+- web/app.js: the small line under the SMARTPAI title used to say
+  "AI აგენტები · ჩაშენებული · დემო" (or "Claude" / "ვები"). It was too long for the header,
+  so it was cut off with "...". It now says only "AI აგენტები".
+- The AI and search mode can still be seen and switched in the demo panel.
+
+
+[2026-12-06] Login: "დამიმახსოვრე" (remember me) checkbox
+---------------------------------------------------------
+Before: after signing in once, reloading the page always signed you back in automatically.
+Now:    a "დამიმახსოვრე" checkbox sits above the "დაწყება" button (unticked by default).
+        - Unticked: you stay signed in only until you reload or close the page; then the
+          login screen shows again.
+        - Ticked: the sign-in is saved in the browser and reloading keeps you signed in,
+          until you sign out (or the demo is reset).
+- web/index.html: added the checkbox.
+- web/app.js: the sign-in token is saved in the browser (localStorage) only when the box is
+  ticked; otherwise it is kept in memory only. Sign-ins saved before this change are dropped
+  once, so you will see the login screen the first time.
+- web/style.css: style for the checkbox row (.login .remember).
+
+
+[2026-12-06] Demo panel: fixed the "განულება" (reset) button
+------------------------------------------------------------
+Problem: the button asked "გავანულოთ დემო?" in a browser pop-up (confirm()). The browser pane
+         in the Claude app can't show pop-ups and answers "Cancel" by itself, so the reset never
+         ran. (In a normal browser it worked.)
+Fix:     web/app.js - no pop-up any more. The first tap turns the button into
+         "დააჭირეთ ისევ დასადასტურებლად" for 4 seconds; tapping it again within that time
+         resets the demo. If you don't tap again, it goes back to "განულება" and nothing happens.
+What reset does (unchanged): deletes all demo users, chats, offers, orders and wallet history,
+         restores the demo shops, and returns to the login screen.
